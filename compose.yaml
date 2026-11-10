@@ -1,0 +1,30 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      FOCUSSTUDY_DB: /data/db/study.sqlite3
+      FOCUSSTUDY_DOCS: /data/documents
+      FOCUSSTUDY_MODELS: /models
+      FOCUSSTUDY_ALLOWED_ORIGINS: ${FOCUSSTUDY_ALLOWED_ORIGINS:-http://localhost:8082}
+    volumes:
+      - db:/data/db
+      - pdf:/data/documents
+      - ./models:/models:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    ports: ["127.0.0.1:8082:80"]
+    depends_on:
+      backend:
+        condition: service_healthy
+volumes:
+  db:
+  pdf:

@@ -1,0 +1,1 @@
+"""FocusStudy backend app package."""
