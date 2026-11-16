@@ -4,10 +4,9 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
-from starlette.websockets import WebSocketDisconnect
 
 from backend.app.main import app
-from backend.app.core.database import get_db
+from backend.app.core.database import Base, open_engine, get_db
 
 EXPECTED = """
 POST /auth/register
@@ -56,13 +55,25 @@ GET /models/status
 GET /health
 """
 
+# Modules currently implemented by Huy
+IMPLEMENTED_PREFIXES = ("/auth", "/sessions", "/users/me/study-data")
+
+
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("FOCUSSTUDY_DB", str(tmp_path / "db.sqlite3"))
+    db_file = tmp_path / "db.sqlite3"
+    monkeypatch.setenv("FOCUSSTUDY_DB", str(db_file))
     monkeypatch.setenv("FOCUSSTUDY_DOCS", str(tmp_path / "docs"))
     monkeypatch.setenv("FOCUSSTUDY_MODELS", str(tmp_path / "absent"))
-    with TestClient(app) as client:
-        yield client
+    monkeypatch.setenv("FOCUSSTUDY_ALLOWED_ORIGINS", "http://localhost:8082")
+
+    engine = open_engine(db_file)
+    Base.metadata.create_all(engine)
+    engine.dispose()
+
+    with TestClient(app) as test_client:
+        yield test_client
+
 
 def test_startup_and_contracts(client):
     assert client.get("/docs").status_code == 200
@@ -76,34 +87,79 @@ def test_startup_and_contracts(client):
         if path not in ("/health", "/models/status"):
             assert "501" in spec["responses"]
 
+
 def test_db_dependency(client):
     from starlette.requests import Request
+
     dependency = get_db(Request({"type": "http", "app": app}))
     with next(dependency) as session:
         assert session.scalar(text("PRAGMA foreign_keys")) == 1
     dependency.close()
 
-def test_stubs(client):
+
+def test_stubs_for_pending_modules(client):
+    """Remaining partner modules (Trang, Linh, Kha) continue to return 501 NOT_IMPLEMENTED."""
+    # Register and log in so require_identity passes to reach the 501 stub
+    client.post(
+        "/api/v1/auth/register",
+        json={"email": "scaffold@example.org", "name": "Scaffold", "password": "password123"},
+    )
+    login_res = client.post(
+        "/api/v1/auth/login",
+        json={"email": "scaffold@example.org", "password": "password123"},
+    )
+    csrf_token = login_res.json()["csrf_token"]
+    headers = {"X-CSRF-Token": csrf_token}
+
     for line in EXPECTED.strip().splitlines():
         method, path = line.split()
         if path in ("/health", "/models/status"):
             continue
-        body = {"email": "demo@example.org", "password": "test"}
-        if path.endswith("/register"):
-            body["name"] = "Demo"
+        # Skip endpoints implemented in Core/Auth/Sessions
+        if any(path.startswith(prefix) for prefix in IMPLEMENTED_PREFIXES):
+            continue
+
         url = "/api/v1" + re.sub(r"{\w+}", str(uuid4()), path)
-        response = client.request(method, url, json=body)
+
+        if path == "/documents" and method == "POST":
+            files = {"file": ("test.pdf", b"%PDF-1.4 mock content", "application/pdf")}
+            response = client.request(method, url, files=files, headers=headers)
+        else:
+            # Provide schema-compliant bodies for endpoints with strict Pydantic extra="forbid"
+            body = None
+            if method in ("POST", "PUT", "PATCH"):
+                if path == "/evaluations":
+                    body = {"participant_code": "P01", "order": "A_FIRST", "document_codes": ["DOC1"]}
+                elif path == "/evaluations/{eid}/survey":
+                    body = {"questionnaire_version": "1.0", "sus_answers": [1, 2, 3], "comments": None}
+                elif path == "/sessions/{sid}/interactions":
+                    body = {"batch_id": str(uuid4()), "items": []}
+                elif path == "/sessions/{sid}/annotations":
+                    body = {"event_id": str(uuid4()), "label": "test", "start_ms": 0, "end_ms": 100, "scope": "s"}
+                elif path == "/sessions/{sid}/survey":
+                    body = {"questionnaire_version": "1.0", "answers": {}}
+                elif path == "/sessions/{sid}/calibrations":
+                    body = {"branch": "head", "event_id": str(uuid4()), "expected_state_version": 0, "client_at": "2026-11-16T00:00:00Z"}
+                elif path == "/sessions/{sid}/calibrations/{cid}/target":
+                    body = {"event_id": str(uuid4()), "target_id": "T1"}
+                elif path in ("/sessions/{sid}/calibrations/{cid}/finish", "/sessions/{sid}/calibrations/{cid}/cancel"):
+                    body = {"event_id": str(uuid4())}
+                elif path == "/sessions/{sid}/support":
+                    body = {"enabled": True, "event_id": str(uuid4()), "expected_state_version": 0, "client_at": "2026-11-16T00:00:00Z"}
+                elif path == "/sessions/{sid}/prompts/{pid}/shown":
+                    body = {"event_id": str(uuid4()), "client_at": "2026-11-16T00:00:00Z"}
+                elif path == "/sessions/{sid}/prompts/{pid}/feedback":
+                    body = {"event_id": str(uuid4()), "choice": "return_to_study"}
+                elif path == "/sessions/{sid}/prompts/{pid}/rating":
+                    body = {"helpful": True}
+                else:
+                    body = {}
+
+            response = client.request(method, url, json=body, headers=headers)
+
         assert response.status_code == 501, (line, response.text)
         error = response.json()["error"]
         assert error["code"] == "NOT_IMPLEMENTED"
         assert UUID(error["request_id"])
         assert isinstance(error["details"], dict)
         assert error["message"]
-
-def test_ws_stub(client):
-    with client.websocket_connect(f"/api/v1/sessions/{uuid4()}/stream",
-                                  headers={"origin": "http://localhost:8082"}) as socket:
-        assert socket.receive_json()["error"]["code"] == "NOT_IMPLEMENTED"
-        with pytest.raises(WebSocketDisconnect) as closed:
-            socket.receive_json()
-        assert closed.value.code == 1000

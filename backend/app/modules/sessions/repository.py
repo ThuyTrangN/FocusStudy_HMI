@@ -1,7 +1,202 @@
+"""FocusStudy Sessions Repository.
+
+Manages database persistence for study_sessions, session_intervals,
+commands (deduplication), and support_states within the caller's transaction.
+"""
+
+from datetime import datetime
+from sqlalchemy import delete, desc, select, update
 from sqlalchemy.orm import Session
 
+from .models import CommandModel, SessionIntervalModel, StudySessionModel
+from ..support.models import SupportStateModel
+
+
 class Repository:
-    """sessions queries share the caller's transaction. The service owns commit/rollback."""
+    """Session repository sharing the caller's transaction."""
 
     def __init__(self, session: Session):
         self.session = session
+
+    def get_open_session_for_user(self, user_id: str) -> StudySessionModel | None:
+        """Find an ongoing session for the user (status in ready/running/paused/break)."""
+        stmt = (
+            select(StudySessionModel)
+            .where(
+                StudySessionModel.owner_id == user_id,
+                StudySessionModel.status.in_(["ready", "running", "paused", "break"]),
+            )
+        )
+        return self.session.scalar(stmt)
+
+    def get_session_by_id(self, session_id: str) -> StudySessionModel | None:
+        """Find a study session by its ID."""
+        stmt = select(StudySessionModel).where(StudySessionModel.id == session_id)
+        return self.session.scalar(stmt)
+
+    def list_sessions_for_user(
+        self,
+        user_id: str,
+        cursor: str | None,
+        limit: int,
+        status: str | None = None,
+    ) -> tuple[list[StudySessionModel], str | None]:
+        """List sessions for a user with cursor pagination ordered by created_at DESC."""
+        query = select(StudySessionModel).where(StudySessionModel.owner_id == user_id)
+        if status:
+            query = query.where(StudySessionModel.status == status)
+
+        if cursor:
+            # Cursor is the ISO timestamp of created_at
+            try:
+                cursor_dt = datetime.fromisoformat(cursor)
+                query = query.where(StudySessionModel.created_at < cursor_dt)
+            except ValueError:
+                pass
+
+        query = query.order_by(desc(StudySessionModel.created_at)).limit(limit + 1)
+        results = list(self.session.scalars(query).all())
+
+        next_cursor = None
+        if len(results) > limit:
+            next_cursor = results[limit - 1].created_at.isoformat()
+            results = results[:limit]
+
+        return results, next_cursor
+
+    def create_study_session(
+        self,
+        session_id: str,
+        owner_id: str,
+        goal: str,
+        planned_duration_ms: int,
+        activity_mode: str,
+        condition: str,
+        document_id: str | None = None,
+        evaluation_id: str | None = None,
+    ) -> StudySessionModel:
+        """Create and persist a new study session."""
+        session_obj = StudySessionModel(
+            id=session_id,
+            owner_id=owner_id,
+            goal=goal,
+            planned_duration_ms=planned_duration_ms,
+            activity_mode=activity_mode,
+            condition=condition,
+            document_id=document_id,
+            evaluation_id=evaluation_id,
+            status="ready",
+            state_version=0,
+        )
+        self.session.add(session_obj)
+        self.session.flush()
+        return session_obj
+
+    def get_open_interval(self, session_id: str) -> SessionIntervalModel | None:
+        """Retrieve the currently open timer interval (ended_at IS NULL)."""
+        stmt = (
+            select(SessionIntervalModel)
+            .where(
+                SessionIntervalModel.session_id == session_id,
+                SessionIntervalModel.ended_at.is_(None),
+            )
+        )
+        return self.session.scalar(stmt)
+
+    def close_open_interval(self, session_id: str, ended_at: datetime) -> SessionIntervalModel | None:
+        """Close the currently active timer interval if one exists."""
+        interval = self.get_open_interval(session_id)
+        if interval:
+            interval.ended_at = ended_at
+            self.session.flush()
+        return interval
+
+    def create_interval(self, session_id: str, kind: str, started_at: datetime) -> SessionIntervalModel:
+        """Create a new timer interval segment."""
+        interval = SessionIntervalModel(
+            session_id=session_id,
+            kind=kind,
+            started_at=started_at,
+            ended_at=None,
+        )
+        self.session.add(interval)
+        self.session.flush()
+        return interval
+
+    def get_intervals(self, session_id: str) -> list[SessionIntervalModel]:
+        """Fetch all intervals for a session ordered by started_at."""
+        stmt = (
+            select(SessionIntervalModel)
+            .where(SessionIntervalModel.session_id == session_id)
+            .order_by(SessionIntervalModel.started_at)
+        )
+        return list(self.session.scalars(stmt).all())
+
+    def get_command(self, session_id: str, event_id: str) -> CommandModel | None:
+        """Look up a previous command by (session_id, event_id) for idempotency deduplication."""
+        stmt = (
+            select(CommandModel)
+            .where(
+                CommandModel.session_id == session_id,
+                CommandModel.event_id == event_id,
+            )
+        )
+        return self.session.scalar(stmt)
+
+    def record_command(
+        self,
+        session_id: str,
+        event_id: str,
+        action: str,
+        payload_hash: str,
+        result_json: str,
+        client_at: datetime,
+    ) -> CommandModel:
+        """Save a processed command for deduplication caching."""
+        cmd = CommandModel(
+            session_id=session_id,
+            event_id=event_id,
+            action=action,
+            payload_hash=payload_hash,
+            result_json=result_json,
+            client_at=client_at,
+        )
+        self.session.add(cmd)
+        self.session.flush()
+        return cmd
+
+    def get_or_create_support_state(
+        self,
+        session_id: str,
+        enabled: int = 1,
+    ) -> SupportStateModel:
+        """Get or initialize the support state record for a study session."""
+        stmt = select(SupportStateModel).where(SupportStateModel.session_id == session_id)
+        state = self.session.scalar(stmt)
+        if not state:
+            state = SupportStateModel(session_id=session_id, enabled=enabled)
+            self.session.add(state)
+            self.session.flush()
+        return state
+
+    def get_support_state(self, session_id: str) -> SupportStateModel | None:
+        """Retrieve support state record by session ID."""
+        stmt = select(SupportStateModel).where(SupportStateModel.session_id == session_id)
+        return self.session.scalar(stmt)
+
+    def delete_session(self, session: StudySessionModel) -> None:
+        """Cascade delete a study session (intervals, commands, support_state via FK cascade)."""
+        self.session.delete(session)
+        self.session.flush()
+
+    def delete_all_study_data_for_user(self, user_id: str) -> None:
+        """Delete all study sessions and associated data for a user in a single transaction."""
+        # Query all session IDs for the user
+        sessions_stmt = select(StudySessionModel.id).where(StudySessionModel.owner_id == user_id)
+        session_ids = list(self.session.scalars(sessions_stmt).all())
+
+        if session_ids:
+            # Delete sessions, cascading to intervals, commands, and support states
+            del_stmt = delete(StudySessionModel).where(StudySessionModel.id.in_(session_ids))
+            self.session.execute(del_stmt)
+            self.session.flush()
