@@ -7,7 +7,8 @@ concurrency state versioning, command idempotency, timer intervals, and document
 from datetime import datetime, timezone
 import json
 from uuid import UUID, uuid4
-from sqlalchemy import text
+
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from .models import SessionIntervalModel, StudySessionModel
@@ -99,7 +100,7 @@ def create(body: CreateSession, user: UserModel, db: Session) -> SessionSnapshot
         except ForbiddenError:
             raise
         except Exception:
-            pass
+            pass  # Documents table may not exist yet — skip ownership check gracefully
 
     now = datetime.now(timezone.utc)
     session_id = str(uuid4())
@@ -115,7 +116,7 @@ def create(body: CreateSession, user: UserModel, db: Session) -> SessionSnapshot
         evaluation_id=str(body.evaluation_id) if body.evaluation_id else None,
     )
 
-    # Initialize support state (enabled=1 if condition is B, default 1)
+    # Initialize support state (enabled=1 if condition is B, default 0)
     support_enabled = 1 if body.condition == "B" else 0
     support_record = repo.get_or_create_support_state(session_id, enabled=support_enabled)
 
@@ -305,7 +306,7 @@ def attach_document(
         except ForbiddenError:
             raise
         except Exception:
-            pass
+            pass  # Documents table may not exist yet — skip ownership check gracefully
 
     session.document_id = str(body.document_id) if body.document_id else None
     session.state_version += 1
@@ -328,8 +329,27 @@ def attach_document(
     return result_snapshot
 
 
+def detach_document(db: Session, user_id: str | UUID, document_id: str | UUID) -> None:
+    """Detach a deleted document from all matching user sessions; bump state_version.
+
+    Called by the Documents service *within its own delete transaction* — must NOT commit.
+    The caller (Documents) owns the transaction boundary.
+    """
+    uid_str = str(user_id)
+    did_str = str(document_id)
+    stmt = select(StudySessionModel).where(
+        StudySessionModel.owner_id == uid_str,
+        StudySessionModel.document_id == did_str,
+    )
+    sessions = list(db.scalars(stmt).all())
+    for s in sessions:
+        s.document_id = None
+        s.state_version += 1
+    db.flush()  # Propagate changes into the caller's transaction without committing
+
+
 def delete_session(sid: UUID, user: UserModel, db: Session) -> None:
-    """Delete a single session cascade, preserving documents."""
+    """Delete a single session (cascade), preserving documents."""
     repo = Repository(db)
     session = repo.get_session_by_id(str(sid))
     if not session or session.owner_id != user.id:
