@@ -56,7 +56,7 @@ GET /health
 """
 
 # Modules currently implemented by Huy
-IMPLEMENTED_PREFIXES = ("/auth", "/sessions", "/users/me/study-data")
+IMPLEMENTED_PREFIXES = ("/auth", "/sessions", "/users/me/study-data", "/documents")
 
 
 @pytest.fixture

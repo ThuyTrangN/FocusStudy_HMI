@@ -31,6 +31,7 @@ from ..auth.models import UserModel
 from ..support.models import SupportStateModel
 from ...core.contracts import Command, Page
 from ...core.errors import ConflictError, ForbiddenError, NotFoundError
+from ..documents import service as documents_service
 
 
 def build_snapshot(
@@ -92,15 +93,7 @@ def create(body: CreateSession, user: UserModel, db: Session) -> SessionSnapshot
 
     # Validate document owner if document_id is provided
     if body.document_id:
-        try:
-            doc_stmt = text("SELECT owner_id FROM documents WHERE id = :doc_id")
-            doc_owner = db.execute(doc_stmt, {"doc_id": str(body.document_id)}).scalar()
-            if doc_owner is not None and doc_owner != user.id:
-                raise ForbiddenError(message="Không có quyền truy cập tài liệu này.")
-        except ForbiddenError:
-            raise
-        except Exception:
-            pass  # Documents table may not exist yet — skip ownership check gracefully
+        documents_service.get_owned_document(db, user.id, body.document_id)
 
     now = datetime.now(timezone.utc)
     session_id = str(uuid4())
@@ -298,15 +291,7 @@ def attach_document(
 
     # Validate document ownership if attaching a new document
     if body.document_id:
-        try:
-            doc_stmt = text("SELECT owner_id FROM documents WHERE id = :doc_id")
-            doc_owner = db.execute(doc_stmt, {"doc_id": str(body.document_id)}).scalar()
-            if doc_owner is not None and doc_owner != user.id:
-                raise ForbiddenError(message="Không có quyền truy cập tài liệu này.")
-        except ForbiddenError:
-            raise
-        except Exception:
-            pass  # Documents table may not exist yet — skip ownership check gracefully
+        documents_service.get_owned_document(db, user.id, body.document_id)
 
     session.document_id = str(body.document_id) if body.document_id else None
     session.state_version += 1

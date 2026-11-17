@@ -230,7 +230,13 @@ def test_attach_document_and_delete_session(auth_client: TestClient):
     )
     sid = resp.json()["id"]
 
-    doc_id = str(uuid4())
+    from io import BytesIO
+    from pypdf import PdfWriter
+    w = PdfWriter(); w.add_blank_page(width=100, height=100); buf = BytesIO(); w.write(buf)
+    up = auth_client.post("/api/v1/documents", files={"file": ("t.pdf", buf.getvalue(), "application/pdf")})
+    assert up.status_code == 201, up.text
+
+    doc_id = up.json()["id"]
     doc_cmd = {
         "event_id": str(uuid4()),
         "expected_state_version": 0,
@@ -249,6 +255,9 @@ def test_attach_document_and_delete_session(auth_client: TestClient):
     # Subsequent GET returns 404
     get_res = auth_client.get(f"/api/v1/sessions/{sid}")
     assert get_res.status_code == 404
+
+    bad = dict(doc_cmd, event_id=str(uuid4()), expected_state_version=1, document_id=str(uuid4()))
+    assert auth_client.put(f"/api/v1/sessions/{sid}/document", json=bad).status_code == 404
 
 
 def test_delete_study_data(auth_client: TestClient):

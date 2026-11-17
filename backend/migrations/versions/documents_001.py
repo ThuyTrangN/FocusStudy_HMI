@@ -2,13 +2,11 @@
 from alembic import op
 import sqlalchemy as sa
 revision = "documents_001"
-down_revision = None
+down_revision = "0001_core_auth_sessions"  # must run after Huy's core/auth/sessions tables
 branch_labels = None
 depends_on = None
 
 def upgrade():
-    if not sa.inspect(op.get_bind()).has_table("users"):
-        raise RuntimeError("Apply Auth users migration first; coordinate down_revision with Huy.")
     op.create_table("documents",
         sa.Column("id", sa.String(), primary_key=True),
         sa.Column("owner_id", sa.String(), sa.ForeignKey("users.id", ondelete="RESTRICT"), nullable=False),

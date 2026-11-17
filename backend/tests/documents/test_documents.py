@@ -13,7 +13,8 @@ from backend.app.modules.documents.dependencies import get_storage, get_detach
 from backend.app.modules.documents.file_storage import FileStorage
 from backend.app.modules.documents.models import DocumentRecord
 from backend.app.modules.documents import service
-
+from backend.app.modules.sessions.models import StudySessionModel
+from backend.app.modules.sessions.service import detach_document as detach
 
 def pdf(encrypted=False, empty=False):
     writer = PdfWriter()
@@ -25,18 +26,16 @@ def pdf(encrypted=False, empty=False):
 def env(tmp_path, monkeypatch):
     engine = open_engine(tmp_path / "test.db")
     meta = Base.metadata
-    if "users" not in meta.tables: Table("users", meta, Column("id", String, primary_key=True))
-
     meta.create_all(engine)
     a,b = str(uuid4()),str(uuid4())
     with engine.begin() as conn:
-        conn.execute(text("insert into users(id) values (:a),(:b)"),dict(a=a,b=b))
-        conn.execute(text("create table study_sessions (id TEXT PRIMARY KEY, document_id TEXT REFERENCES documents(id) ON DELETE SET NULL, state_version INTEGER NOT NULL)"))
+        conn.execute(
+            text("insert into users(id,email_normalized,name,password_hash,created_at) values (:a,:ae,:an,:ph,:ts),(:b,:be,:bn,:ph,:ts)"),
+            dict(a=a,ae=f"{a}@t.test",an="UserA",b=b,be=f"{b}@t.test",bn="UserB",ph="x",ts="2026-01-01 00:00:00.000000"),
+        )
     storage=FileStorage(tmp_path/'files')
     def database():
         with Session(engine) as db: yield db
-    def detach(db,user_id,document_id):
-        db.execute(text("update study_sessions set document_id=NULL,state_version=state_version+1 where document_id=:id"),dict(id=str(document_id)))
     monkeypatch.setenv("FOCUSSTUDY_DB",str(tmp_path/'app.db'))
     monkeypatch.setenv("FOCUSSTUDY_DOCS",str(tmp_path/'appfiles'))
     app.dependency_overrides.update({get_db:database,require_identity:lambda:SimpleNamespace(id=a),get_storage:lambda:storage,get_detach:lambda:detach})
@@ -56,7 +55,9 @@ def test_lifecycle(env):
     assert c.get('/api/v1/documents?query=absent').json()['items']==[]
     assert c.get('/api/v1/documents?cursor=bad').status_code==422
     assert c.get(f'/api/v1/documents/{did}/file').content==pdf()
-    with e.begin() as conn: conn.execute(text("insert into study_sessions values ('session',:id,3)"),dict(id=did))
+    with Session(e) as db:
+        db.add(StudySessionModel(id='session',owner_id=a,document_id=did,goal='test',planned_duration_ms=1500000,activity_mode='reading',condition='A',status='ready',state_version=3))
+        db.commit()
     app.dependency_overrides[require_identity]=lambda:SimpleNamespace(id=b)
     for suffix in ('','/file'): assert c.get(f'/api/v1/documents/{did}'+suffix).status_code==404
     assert c.delete(f'/api/v1/documents/{did}').status_code==404
@@ -108,12 +109,13 @@ def test_migration(tmp_path,monkeypatch):
     from alembic import command
     dbpath=tmp_path/'migration.db'; monkeypatch.setenv('FOCUSSTUDY_DB',str(dbpath))
     config=Config('backend/alembic.ini')
-    with pytest.raises(RuntimeError,match='Auth'): command.upgrade(config,'head')
-    engine=open_engine(dbpath)
-    with engine.begin() as conn: conn.execute(text('create table users(id TEXT PRIMARY KEY)'))
+    # Full migration chain: 0001 (core/auth/sessions) → documents_001
+    # Both run cleanly on a fresh DB; users table is created by 0001 before documents_001 runs
     command.upgrade(config,'head')
+    engine=open_engine(dbpath)
     with engine.connect() as conn:
         assert conn.execute(text("select name from sqlite_master where name='documents'")).scalar()=='documents'
+        assert conn.execute(text("select name from sqlite_master where name='users'")).scalar()=='users'
         assert not conn.execute(text('pragma foreign_key_check')).all()
     command.downgrade(config,'base'); engine.dispose()
 
