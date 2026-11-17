@@ -1,3 +1,4 @@
+import DocumentsPanel from './DocumentsPanel';
 import React, {useEffect, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import './style.css';
@@ -18,6 +19,6 @@ function Status() {
     check();
     return () => controller.abort();
   }, []);
-  return <><h1>FocusStudy</h1><p role="status">{message}</p></>;
+  return <><h1>FocusStudy</h1><p role="status">{message}</p><DocumentsPanel/></>;
 }
 createRoot(document.getElementById('root')).render(<Status/>);

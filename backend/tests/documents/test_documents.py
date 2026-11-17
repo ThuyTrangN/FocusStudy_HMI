@@ -1,0 +1,133 @@
+from io import BytesIO
+from types import SimpleNamespace
+from uuid import uuid4
+import pytest
+from sqlalchemy import MetaData, Table, Column, String, text
+from sqlalchemy.orm import Session
+from fastapi.testclient import TestClient
+from pypdf import PdfWriter
+from backend.app.main import app
+from backend.app.core.database import Base, open_engine, get_db
+from backend.app.core.dependencies import require_identity
+from backend.app.modules.documents.dependencies import get_storage, get_detach
+from backend.app.modules.documents.file_storage import FileStorage
+from backend.app.modules.documents.models import DocumentRecord
+from backend.app.modules.documents import service
+
+
+def pdf(encrypted=False, empty=False):
+    writer = PdfWriter()
+    if not empty: writer.add_blank_page(width=100, height=100)
+    if encrypted: writer.encrypt("test-only")
+    stream = BytesIO(); writer.write(stream); return stream.getvalue()
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    engine = open_engine(tmp_path / "test.db")
+    meta = Base.metadata
+    if "users" not in meta.tables: Table("users", meta, Column("id", String, primary_key=True))
+
+    meta.create_all(engine)
+    a,b = str(uuid4()),str(uuid4())
+    with engine.begin() as conn:
+        conn.execute(text("insert into users(id) values (:a),(:b)"),dict(a=a,b=b))
+        conn.execute(text("create table study_sessions (id TEXT PRIMARY KEY, document_id TEXT REFERENCES documents(id) ON DELETE SET NULL, state_version INTEGER NOT NULL)"))
+    storage=FileStorage(tmp_path/'files')
+    def database():
+        with Session(engine) as db: yield db
+    def detach(db,user_id,document_id):
+        db.execute(text("update study_sessions set document_id=NULL,state_version=state_version+1 where document_id=:id"),dict(id=str(document_id)))
+    monkeypatch.setenv("FOCUSSTUDY_DB",str(tmp_path/'app.db'))
+    monkeypatch.setenv("FOCUSSTUDY_DOCS",str(tmp_path/'appfiles'))
+    app.dependency_overrides.update({get_db:database,require_identity:lambda:SimpleNamespace(id=a),get_storage:lambda:storage,get_detach:lambda:detach})
+    with TestClient(app) as client: yield client,engine,storage,a,b,detach
+    app.dependency_overrides.clear(); engine.dispose()
+
+def send(c,data=None):
+    return c.post('/api/v1/documents',files={'file':('../lesson.pdf',pdf() if data is None else data,'application/pdf')})
+
+def test_lifecycle(env):
+    c,e,s,a,b,detach=env
+    res=send(c); assert res.status_code==201,res.text
+    d=res.json(); did=d['id']; assert d['filename']=='lesson.pdf'
+    assert set(d)=={'id','filename','file_size','page_count','created_at'}
+    assert send(c).json()['id']==did
+    assert c.get('/api/v1/documents').json()['items']==[d]
+    assert c.get('/api/v1/documents?query=absent').json()['items']==[]
+    assert c.get('/api/v1/documents?cursor=bad').status_code==422
+    assert c.get(f'/api/v1/documents/{did}/file').content==pdf()
+    with e.begin() as conn: conn.execute(text("insert into study_sessions values ('session',:id,3)"),dict(id=did))
+    app.dependency_overrides[require_identity]=lambda:SimpleNamespace(id=b)
+    for suffix in ('','/file'): assert c.get(f'/api/v1/documents/{did}'+suffix).status_code==404
+    assert c.delete(f'/api/v1/documents/{did}').status_code==404
+    assert c.get('/api/v1/documents').json()['items']==[]
+    assert send(c).json()['id']!=did
+    app.dependency_overrides[require_identity]=lambda:SimpleNamespace(id=a)
+    with Session(e) as db: assert str(service.get_owned_document(db,a,did).id)==did
+    assert c.delete(f'/api/v1/documents/{did}').status_code==204
+    with e.connect() as conn:
+        assert conn.execute(text('select document_id,state_version from study_sessions')).one()==(None,4)
+        assert not conn.execute(text('pragma foreign_key_check')).all()
+    assert len(list(s.root.glob('*.pdf')))==1
+
+@pytest.mark.parametrize('data',[b'',b'not pdf',b'%PDF-1.7 broken',pdf(encrypted=True),pdf(empty=True)])
+def test_invalid(env,data):
+    c,e,s,*_=env
+    assert send(c,data).status_code==422
+    assert not list(s.root.iterdir())
+
+def test_limit(env):
+    c,e,s,*_=env; s.max_bytes=10
+    assert send(c).status_code==413
+    assert not list(s.root.iterdir())
+
+def test_db_failure_cleanup(env,monkeypatch):
+    c,e,s,a,*_=env
+    with Session(e) as db:
+        monkeypatch.setattr(db,'commit',lambda:(_ for _ in ()).throw(RuntimeError('injected')))
+        with pytest.raises(RuntimeError): service.upload(db,a,BytesIO(pdf()),'a.pdf',s)
+    assert not list(s.root.iterdir())
+
+def test_write_failure(env,monkeypatch):
+    c,e,s,a,*_=env
+    monkeypatch.setattr(s,'publish',lambda key:(_ for _ in ()).throw(OSError('injected')))
+    with Session(e) as db:
+        with pytest.raises(OSError): service.upload(db,a,BytesIO(pdf()),'a.pdf',s)
+    assert not list(s.root.iterdir())
+
+def test_delete_rollback(env,monkeypatch):
+    c,e,s,a,b,detach=env; did=send(c).json()['id']
+    with Session(e) as db:
+        monkeypatch.setattr(db,'commit',lambda:(_ for _ in ()).throw(RuntimeError('injected')))
+        with pytest.raises(RuntimeError): service.delete_document(db,a,did,s,detach)
+    assert c.get(f'/api/v1/documents/{did}/file').status_code==200
+
+
+def test_migration(tmp_path,monkeypatch):
+    from alembic.config import Config
+    from alembic import command
+    dbpath=tmp_path/'migration.db'; monkeypatch.setenv('FOCUSSTUDY_DB',str(dbpath))
+    config=Config('backend/alembic.ini')
+    with pytest.raises(RuntimeError,match='Auth'): command.upgrade(config,'head')
+    engine=open_engine(dbpath)
+    with engine.begin() as conn: conn.execute(text('create table users(id TEXT PRIMARY KEY)'))
+    command.upgrade(config,'head')
+    with engine.connect() as conn:
+        assert conn.execute(text("select name from sqlite_master where name='documents'")).scalar()=='documents'
+        assert not conn.execute(text('pragma foreign_key_check')).all()
+    command.downgrade(config,'base'); engine.dispose()
+
+
+def test_concurrent_duplicate(env):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    c,e,s,a,*_=env
+    barrier=Barrier(2)
+    def run():
+        with Session(e) as db:
+            barrier.wait()
+            return service.upload(db,a,BytesIO(pdf()),'same.pdf',s).id
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results=list(pool.map(lambda _:run(),range(2)))
+    assert results[0]==results[1]
+    assert len(list(s.root.glob('*.pdf')))==1
