@@ -3,6 +3,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Protocol
 from .schemas import Head
+from .frame_context import FaceContext, HeadObservation
 
 class HeadAdapter(Protocol):
     """Receive a decoded frame. Adapter implementations verify native axes before conversion."""
@@ -101,7 +102,35 @@ class MediaPipeHeadAdapter:
         return Head(valid=False, calibrated=False, reasons=[reason],
                     yaw_deg=None, pitch_deg=None, roll_deg=None)
 
+    @staticmethod
+    def _context(landmarks, width, height):
+        # Landmark coordinates can extend beyond the image. Intersect their
+        # floor/ceil envelope with the image; never pad or invent a crop.
+        try:
+            points = [(float(p.x), float(p.y)) for p in landmarks]
+            if not points or not all(math.isfinite(v) for p in points for v in p):
+                return None
+            xs, ys = zip(*points)
+            if min(xs) >= max(xs) or min(ys) >= max(ys):
+                return None
+            box = FaceContext((max(0, math.floor(min(xs) * width)),
+                               max(0, math.floor(min(ys) * height)),
+                               min(width, math.ceil(max(xs) * width)),
+                               min(height, math.ceil(max(ys) * height))))
+            box.validate_bounds(width, height)
+            return box
+        except (AttributeError, TypeError, ValueError, OverflowError):
+            return None
+
     def predict(self, frame: object) -> Head:
+        return self.observe(frame).head
+
+    def observe(self, frame: object) -> HeadObservation:
+        """One detect; unknown count on detector/inconsistent count failure.
+
+        Pose or bbox errors after a reliable count preserve that count.
+        Missing bbox does not imply unmatched identity or invalidate pose.
+        """
         import numpy as np
 
         with self._lock:
@@ -116,22 +145,30 @@ class MediaPipeHeadAdapter:
                                        data=np.ascontiguousarray(frame))
                 result = self._landmarker.detect(image)
                 count = len(result.face_landmarks)
+            except Exception:
+                return HeadObservation(self._invalid("model_error"), None, None)
+            if count > 1:
+                return HeadObservation(self._invalid("multiple_faces"), count, None)
+            if count == 0:
+                try:
+                    consistent = len(result.facial_transformation_matrixes) == 0
+                except (AttributeError, TypeError):
+                    consistent = False
+                return HeadObservation(self._invalid("no_face" if consistent else "model_error"),
+                                       0 if consistent else None, None)
+            context = self._context(result.face_landmarks[0], frame.shape[1], frame.shape[0])
+            try:
                 matrices = result.facial_transformation_matrixes
-                if count > 1:
-                    return self._invalid("multiple_faces")
-                if count == 0:
-                    return self._invalid("no_face" if len(matrices) == 0 else "model_error")
                 if not result.face_landmarks[0] or len(matrices) != 1:
-                    return self._invalid("model_error")
+                    raise ValueError("Inconsistent pose result")
                 yaw, pitch, roll = matrix_to_angles(matrices[0])
-                return Head(valid=True, calibrated=False, reasons=["uncalibrated"],
+                head = Head(valid=True, calibrated=False, reasons=["uncalibrated"],
                             yaw_deg=yaw, pitch_deg=pitch, roll_deg=roll)
             except FloatingPointError:
-                return self._invalid("non_finite")
+                head = self._invalid("non_finite")
             except Exception:
-                # Existing contract has no detailed error payload. Never log frames
-                # or invent angles; malformed outputs and native failures are invalid.
-                return self._invalid("model_error")
+                head = self._invalid("model_error")
+            return HeadObservation(head, count, context)
 
     def close(self) -> None:
         """Close once; a native cleanup failure propagates to the owner."""

@@ -1,5 +1,7 @@
 # Task 2A — Audit và thiết kế tích hợp Vision Service / Face Matching
 
+> Task 2B Head-only đã được triển khai cục bộ ngày 18/11/2026 theo yêu cầu người dùng. Các mục 1–10 bên dưới giữ nguyên làm hồ sơ thiết kế Task 2A; những câu “chưa triển khai/chưa được duyệt 2B” trong hồ sơ đó là trạng thái lịch sử. Xem mục 11 để biết trạng thái hiện tại. Chưa commit/push; chờ kiểm tra webcam thủ công.
+
 Ngày: 18/11/2026. **Chỉ audit và thiết kế; chưa triển khai Task 2B.** Trong task này chỉ tạo báo cáo này, không sửa application code, tests, dependencies hoặc database; không commit/push. Các tên hàm được đánh dấu “đề xuất” chưa tồn tại.
 
 ## 1. Hiện trạng kiểm chứng từ repository
@@ -246,3 +248,56 @@ Nghiệm thu 2B tối thiểu: model Head local thật chạy qua service tạo 
 ĐÃ DỪNG TẠI TASK 2A. Chờ người dùng xác nhận trước khi triển khai Task 2B.
 
 Model asset: `backend/models/face_landmarker.task` must be provisioned locally before running model-dependent commands. The model binary is not committed. All PowerShell commands above assume the repository root as the current directory.
+
+
+## 11. Task 2B — triển khai thực tế Head-only
+
+### File/function mapping và luồng
+
+- `frame_context.py`: frozen dataclasses `FaceContext`, `HeadObservation`; `FaceContext.__post_init__` kiểm tra integer half-open box không rỗng, `validate_bounds` kiểm tra biên ảnh. Frozen container không làm public Pydantic Head thành frozen; consumer không được mutate Head của observation.
+- `head_adapter.py`: `observe` validate RGB, khóa lifecycle, detect đúng một lần, trả observation; `_context` lấy envelope landmarks; `predict` delegate và trả `.head`. Protocol và pose conversion không đổi.
+- `service.py`: `VisionService.__init__` mượn adapter; `process_frame` validate frame/metadata trước observe, áp policy, tạo VisionSignal với UTC sau xử lý; `VisionFrameError` nghĩa frame không có signal đáng tin. `status()` và API readiness giữ nguyên. `gaze_readiness_reason=not_integrated` chỉ là thông tin nội bộ, không phải inference failure.
+- `vision_webcam.py`: `main(argv)` sở hữu adapter/camera, BGR→RGB→service→signal; `render_signal` dùng renderer Head cũ và footer trạng thái. UUID synthetic cho session/stream, frame_id tăng mỗi frame đọc được, version=0, captured_at_ms dùng Unix ms local. Không DB/auth/WS/upload/lưu ảnh.
+- Tests mới: `test_observation.py`, `test_service.py`, `test_vision_webcam.py`.
+
+Input: numpy uint8 H×W×3 RGB gốc không mirror, H/W>0; session_id/stream_id là UUID objects; frame_id/state_version/captured_at_ms là Python int >=0, không bool/coercion. Output giữ metadata và public VisionSignal schema; processed_at timezone-aware UTC sau xử lý. Adapter/service không cache frame hoặc kết quả cũ.
+
+| Detector count | Head | Gaze | Output |
+|---|---|---|---|
+| 0 | invalid/no_face, góc null | invalid/no_face, góc null | Signal count=0 |
+| 1 | pose thật; valid raw vẫn calibrated=false | invalid/model_error, góc null | Signal count=1 |
+| >=2 | invalid/multiple_faces, góc null | invalid/multiple_faces, góc null | Signal count thực detector, cap cấu hình 2 |
+| None | invalid/model_error nội bộ | không suy luận | VisionFrameError; không phát Signal |
+
+BBox: floor minima/ceil maxima của landmark normalized nhân kích thước gốc, giao với [0,W]×[0,H] để loại vùng ngoài ảnh. Không thêm padding; reject envelope degenerate/nonfinite/missing hoặc giao rỗng. Box half-open integer nằm trong ảnh, không phải identity/matching evidence. Bbox lỗi không làm Head pose tốt thành invalid; context=None, không dùng unmatched_face. Pose lỗi vẫn giữ count đáng tin. Result no-face nhưng có pose matrix là không nhất quán → count unknown.
+
+Lỗi input/metadata → ValueError trước inference; detector failure được adapter biểu diễn count=None và service chuyển thành VisionFrameError. Unexpected exceptions từ injected adapter không bị service nuốt. Demo xóa signal cũ khi lỗi frame có kiểm soát; lỗi camera dừng với thông báo và cleanup. Service không close adapter; demo context manager close model, finally release camera/destroy windows.
+
+### Chạy thủ công từ repository root (PowerShell)
+
+Chuẩn bị Python environment với requirements-dev.txt và requirements-vision.txt, đặt model cục bộ tại `backend/models/face_landmarker.task` (không commit binary). Không có download tự động.
+
+```powershell
+& .\backend\.venv\Scripts\python.exe -m backend.demos.vision_webcam --head-only --model backend/models/face_landmarker.task
+# Camera khác:
+& .\backend\.venv\Scripts\python.exe -m backend.demos.vision_webcam --head-only --camera 1 --model backend/models/face_landmarker.task
+```
+
+Kiểm tra không mặt/một mặt/hai mặt, ra khỏi khung, pose/valid/calibrated=false, Gaze unavailable, q và cleanup. Các lệnh trong roadmap 2A cho Gaze/tính năng tương lai vẫn là kế hoạch.
+
+### Verification tự động
+
+Đã chạy từ checkout linh bằng Python environment sẵn có của dự án nguồn (chỉ dùng interpreter, không sửa source/environment); tắt bytecode và cache pytest:
+
+```powershell
+# $python là executable của environment đã có đủ dependency.
+& $python -B -m pytest -p no:cacheprovider backend/tests -q
+& $python -B -m pip check
+ git diff --check
+```
+
+Kết quả: **92 passed, 1 skipped**, một Starlette/AnyIO DeprecationWarning; pip check không có dependency hỏng. Smoke model thật vẫn opt-in, chưa chạy. Không có tuyên bố đã kiểm chứng webcam/model thật trong Task 2B. Không thấy cấu hình lint/format của backend nên không thêm công cụ mới.
+
+### Giới hạn, khác biệt với kế hoạch
+
+Chưa có Gaze/crop-only contract đã kiểm chứng với Kha, matching hai model, calibration hoặc đo FPS/accuracy/dấu vật lý. Không sửa schemas, public model-status, startup, Realtime hoặc BE1. Face geometry nằm trực tiếp trong FaceContext/adapter thay vì thêm helper chưa có consumer vào face_matching.py. Demo dùng adapter context manager vì chỉ có một resource model, không cần ExitStack. Nhận UUID object/int nghiêm ngặt để tránh coercion metadata; cần review nếu caller tương lai muốn truyền UUID strings. Bbox clipping không phải padding và cần kiểm chứng thực tế với crop model Gaze trước khi tích hợp. Chờ người dùng kiểm tra webcam trước commit hoặc Task 2C.
