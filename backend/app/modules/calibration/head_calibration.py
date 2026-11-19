@@ -105,6 +105,16 @@ class HeadQuality:
 
 
 @dataclass(frozen=True)
+class HeadCalibrationReadiness:
+    """Read-only current candidate window assessment, never an activation token."""
+    ready: bool
+    reason: str
+    samples: int
+    span_ms: int                     # candidate span; quality.span_ms is inlier span
+    quality: HeadQuality | None = None
+
+
+@dataclass(frozen=True)
 class HeadBaseline:
     id: UUID
     version: int                     # calibration generation, not session version
@@ -274,32 +284,64 @@ class HeadCalibrationSession:
             raise CalibrationInputError("Expected aware audit timestamp")
         if self.tick(now_ms=now_ms):
             return None
+        readiness, angles = self._evaluate_window(now_ms)
+        if not readiness.ready:
+            self._fail(readiness.reason)
+            return None
+        quality = readiness.quality
+        self._generation += 1
+        sid, stream, setup, version = self._bound
+        self._baseline = HeadBaseline(self._run_id, self._generation, sid, stream, setup, version,
+                                      *angles, now_utc.astimezone(timezone.utc), quality, self.config)
+        self._fallback = None
+        self._samples.clear()
+        self._state = HeadCalibrationState.VALID
+        self._last_reason = None
+        return self.baseline
+
+    def check_readiness(self, *, now_ms: int) -> HeadCalibrationReadiness:
+        """Inspect all finalize gates without changing state, clocks or samples.
+
+        Caller must still tick for timeout and finalize to activate. A result is
+        only valid for this window/time; finalize rechecks the same evaluator.
+        """
+        _integer(now_ms, "now_ms")
+        if self._last_now is not None and now_ms < self._last_now:
+            raise CalibrationInputError("Caller monotonic clock regressed")
+        if self.state != HeadCalibrationState.COLLECTING:
+            return HeadCalibrationReadiness(False, self.state.value, len(self._samples), 0)
+        return self._evaluate_window(now_ms)[0]
+
+    def _evaluate_window(self, now_ms: int) -> tuple[HeadCalibrationReadiness, tuple[float, float, float] | None]:
+        """Single source of truth for readiness and finalization quality gates."""
         samples = list(self._samples)
+        count = len(samples)
+        candidate_span = samples[-1][0] - samples[0][0] if samples else 0
+
+        def unavailable(reason):
+            return HeadCalibrationReadiness(False, reason, count, candidate_span), None
+
+        if now_ms - self._start >= self.config.timeout_ms:
+            return unavailable("timeout")
         # Even without tick events during a gap, stale samples cannot finalize.
         if samples and now_ms - samples[-1][0] > self.config.max_gap_ms:
-            self._fail("gap")
-            return None
+            return unavailable("gap")
         if len(samples) < self.config.min_samples:
-            self._fail("insufficient_samples")
-            return None
+            return unavailable("insufficient_samples")
         columns = [[row[1][axis] for row in samples] for axis in range(3)]
         unwrapped = [[col[0] + _wrap(v - col[0]) for v in col] for col in columns]
         if any(max(col) - min(col) >= 180 for col in unwrapped):
-            self._fail("angular_ambiguity")
-            return None
+            return unavailable("angular_ambiguity")
         center = [median(col) for col in unwrapped]
         indices = [i for i in range(len(samples)) if all(
             abs(_wrap(columns[j][i] - center[j])) <= self.config.outlier_abs_deg for j in range(3))]
         if len(indices) / len(samples) < self.config.min_inlier_fraction:
-            self._fail("outliers")
-            return None
+            return unavailable("outliers")
         if len(indices) < self.config.min_samples:
-            self._fail("insufficient_samples")
-            return None
+            return unavailable("insufficient_samples")
         span = samples[indices[-1]][0] - samples[indices[0]][0]
         if span < self.config.min_span_ms:
-            self._fail("insufficient_span")
-            return None
+            return unavailable("insufficient_span")
         clean = [[col[i] for i in indices] for col in unwrapped]
         angles = tuple(_wrap(median(col)) for col in clean)
         residuals = [sorted(abs(_wrap(v - angles[j])) for v in col) for j, col in enumerate(clean)]
@@ -310,18 +352,9 @@ class HeadCalibrationSession:
         if (any(v > self.config.max_mad_deg for v in mad)
                 or any(v > self.config.max_p90_abs_deg for v in p90)
                 or any(v > self.config.max_half_shift_deg for v in shifts)):
-            self._fail("unstable")
-            return None
+            return unavailable("unstable")
         quality = HeadQuality(len(samples), sum(self._rejections.values()), len(indices), span, mad, p90, shifts)
-        self._generation += 1
-        sid, stream, setup, version = self._bound
-        self._baseline = HeadBaseline(self._run_id, self._generation, sid, stream, setup, version,
-                                      *angles, now_utc.astimezone(timezone.utc), quality, self.config)
-        self._fallback = None
-        self._samples.clear()
-        self._state = HeadCalibrationState.VALID
-        self._last_reason = None
-        return self.baseline
+        return HeadCalibrationReadiness(True, "ready", count, candidate_span, quality), angles
 
     @staticmethod
     def _p90(sorted_values: list[float]) -> float:

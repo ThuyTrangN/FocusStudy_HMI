@@ -371,3 +371,49 @@ def test_forged_boolean_version_is_invalid_input():
     with pytest.raises(CalibrationInputError):
         core.add_sample(signal(state_version=True),now_ms=1000)
     assert core.buffered_samples==0
+
+
+def test_readiness_is_read_only_and_agrees_with_finalization():
+    from copy import deepcopy
+    core=begin();end=feed(core)
+    before=deepcopy(core.__dict__)
+    result=core.check_readiness(now_ms=end)
+    assert result.ready and result.reason=='ready'
+    assert result.samples==31 and result.span_ms==3000
+    assert core.check_readiness(now_ms=12000).reason=='timeout'
+    assert core.__dict__==before  # no clock advance, failure or sample mutation
+    baseline=core.finalize_calibration(now_ms=end,now_utc=UTC)
+    assert baseline.quality==result.quality
+    assert core.check_readiness(now_ms=end).reason=='valid'
+    with pytest.raises(FrozenInstanceError):result.ready=False
+
+
+@pytest.mark.parametrize('case,reason',[
+    ('count','insufficient_samples'),('span','insufficient_span'),('unstable','unstable'),
+    ('gap','gap'),('outliers','outliers'),('ambiguity','angular_ambiguity'),
+])
+def test_readiness_and_finalize_share_failure_gates(case,reason):
+    from copy import deepcopy
+    core=begin();n=29 if case=='count' else 30 if case=='span' else 31
+    if case=='ambiguity':core=begin(replace(core.config,outlier_abs_deg=180))
+    angles=(lambda i:(5,13 if i%2 else 5,-2)) if case=='unstable' else (
+           (lambda i:(35 if i<10 else 5,9,-2)) if case=='outliers' else (
+           (lambda i:(5,9,(-120,0,120)[i%3])) if case=='ambiguity' else (lambda i:(5,9,-2))))
+    end=feed(core,n=n,angles=angles)
+    if case=='gap':end+=1001
+    before=deepcopy(core.__dict__)
+    readiness=core.check_readiness(now_ms=end)
+    assert not readiness.ready and readiness.reason==reason
+    assert core.__dict__==before and core.state.value=='collecting'
+    assert core.finalize_calibration(now_ms=end,now_utc=UTC) is None
+    assert core.last_reason==reason
+
+
+def test_readiness_deadline_never_changes_state_and_clock_checks():
+    core=begin()
+    assert not core.check_readiness(now_ms=12000).ready
+    assert core.state.value=='collecting'
+    assert core.tick(now_ms=12000)
+    assert core.state.value=='failed'
+    with pytest.raises(CalibrationInputError):core.check_readiness(now_ms=11999)
+    with pytest.raises(CalibrationInputError):core.check_readiness(now_ms=True)
