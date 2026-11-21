@@ -10,6 +10,8 @@ Các model Pydantic trong modules/*/schemas.py và realtime/schemas.py là hợp
 | Behavior → Policy | BehaviorEvent có start/end, source, quality, calibration_version. PolicyDecision có notify/wait/ignore, reason, event_ids và điều kiện hoãn. Linh/Kha chốt enum sự kiện. |
 | Policy/Feedback → DB/report/UI | Prompt theo dõi eligible/sent/shown/expiry, choices và trạng thái. FeedbackResult mang choice, effects, snapshot, support_state và duplicate. Kha/Huy/Trang ghép ACK, rating và báo cáo. |
 
+Kha chịu trách nhiệm chính về quy tắc quyết định khi nào nhắc, chờ hoặc bỏ qua, nội dung lời nhắc và thời gian hoãn. Linh cung cấp sự kiện từ nhánh head và cùng Kha xác nhận tín hiệu, taxonomy và điều kiện chất lượng trước khi policy sử dụng. Huy nối vòng đời phiên và luồng realtime. Trang nhận bản ghi prompt đã hiển thị, phản hồi và rating để tính báo cáo. Các mốc eligible/sent/shown/feedback/rating cần cùng session_id, thời gian UTC và quy tắc truy vấn đến as_of; gửi lại ACK/feedback cần chống trùng. Hiện đây là hợp đồng cần ghép, chưa có bằng chứng luồng tự hiện thông báo chạy xuyên suốt.
+
 Ví dụ phản hồi thật của khung:
 ```json
 {"head":{"ready":false,"reason":"not_integrated"},"gaze":{"ready":false,"reason":"not_integrated"}}
@@ -23,3 +25,30 @@ Ví dụ một nhánh gaze bị thiếu trong hợp đồng tương lai:
 {"valid":false,"calibrated":false,"reasons":["model_error"],"yaw_deg":null,"pitch_deg":null}
 ```
 Các payload WS tương lai dùng type/payload trong khung, cần thống nhất với browser trước khi tích hợp. Cấu trúc baseline/quality/effects, taxonomy sự kiện, câu hỏi survey, sign theo adapter, ngưỡng và kích thước/FPS phải được kiểm chứng hoặc chốt với chủ module. Các schema này có thể thu hẹp khi triển khai. Không dùng số 0 để điền góc thiếu.
+## Hợp đồng mở rộng nhiều PDF và admin
+
+Các hành vi sản phẩm đã chốt; đường dẫn và tên trường dưới đây là đề xuất kỹ thuật để Trang/Huy xác nhận trước khi coding trên các máy riêng.
+
+| Luồng | API đề xuất và trách nhiệm |
+|---|---|
+| Thư viện | Giữ POST /documents, GET /documents, GET /documents/{did}/file theo owner. Upload trả Document rồi dùng ID để gắn vào phiên hiện tại |
+| Danh sách PDF của phiên | GET /sessions/{sid}/documents trả danh sách có thứ tự, active_document_id và state_version |
+| Thêm PDF đã có | PUT /sessions/{sid}/documents/{did}; gửi lại cùng liên kết có cùng kết quả; xác minh cả phiên và PDF cùng owner |
+| Gỡ PDF khỏi phiên | DELETE /sessions/{sid}/documents/{did} chỉ gỡ liên kết của phiên được chọn; PDF vẫn ở thư viện và các phiên khác |
+| Đếm trước khi xóa thư viện | GET /documents/{did}/usage trả linked_session_count cho owner để UI xác nhận phạm vi xóa; Trang cung cấp route Documents, Huy cung cấp truy vấn liên kết Sessions |
+| Xóa PDF khỏi thư viện | DELETE /documents/{did} xóa PDF khỏi thư viện, gỡ khỏi tất cả phiên của owner và xóa file lưu trữ. UI thông báo số phiên bị ảnh hưởng trước khi xác nhận |
+| Chọn PDF đang đọc | Dùng lệnh Sessions có event_id và expected_state_version; document_id trong snapshot cũ được định nghĩa là tài liệu hiện tại, chỉ nhận tài liệu đã liên kết |
+| Danh tính | GET /auth/me bổ sung role user/admin. Tài khoản đăng ký mặc định user; cơ chế cấp/thu hồi quyền do Huy cung cấp phía server |
+| Admin | GET /admin/evaluations và /admin/evaluations/{eid}; GET /admin/evaluations/summary và /admin/evaluations/export.csv. Khai báo route tĩnh trước route UUID |
+| Khảo sát | Giữ GET/PUT survey hiện có; phiên bản mới bổ sung góp ý, API vẫn đọc được session-pilot-v1 và sus-vi-pilot-v1 |
+
+Mọi API admin dùng dependency quyền thật, chưa đăng nhập trả 401, user thường trả 403. Admin được quản lý dữ liệu thử nghiệm toàn hệ thống; quyền đọc PDF riêng tư phải được quyết định rõ trước khi mở endpoint đó. Câu trả lời gốc được giữ cho người tham gia; trạng thái admin đã xem/đã xử lý góp ý là dữ liệu riêng. Danh sách và xuất hỗ trợ lọc participant_code, status, order, protocol_version, questionnaire_version, thời gian và phân trang ổn định theo created_at/id.
+
+Trang và Huy xác nhận trạng thái phiên cho phép thêm/gỡ/chọn PDF, response mẫu và lỗi 404/409 trước khi triển khai trên hai máy. Phiên completed/cancelled không được mở lại để ghi thêm thời gian học. Xóa PDF ở thư viện vẫn phải gỡ liên kết trong cả phiên đã kết thúc và giữ số liệu phiên/khảo sát.
+
+Thông báo tham gia giải thích dữ liệu khảo sát được cung cấp cho admin để đánh giá và cải thiện. Ghi nhận phiên bản thông báo và thời điểm xác nhận. Dữ liệu cũ chưa có phiên bản này cần hiển thị là chưa ghi nhận, tránh tự bổ sung sự đồng ý.
+
+Questionnaire mới giữ nguyên bốn câu sau phiên và mười câu SUS. Bổ sung difficulty_steps (bước gặp khó khăn), actual_experience, expected_experience, prompt_exposure (có/không/chưa rõ), prompt_timeliness và prompt_clarity khi đã thấy lời nhắc, improvement_priority. Trang/Huy chốt enum, giới hạn chữ và mã version mới trước triển khai; đáp án thiếu được biểu diễn riêng với điểm thấp. Admin xem nhãn tiếng Việt và version của từng bản, tổng hợp theo version và condition. Điểm SUS nếu bổ sung dùng công thức đã kiểm chứng và hiển thị thang 0–100.
+
+Upload thành công nhưng gắn vào phiên lỗi phải giữ tài liệu đã tải và cho thử lại bước liên kết. Thêm lại PDF đã có dùng cùng document ID. Liên kết tài liệu thể hiện danh sách tài liệu của phiên; thời lượng đọc từng PDF chỉ có khi triển khai dữ liệu lịch sử mở/chuyển tương ứng.
+Khi tài liệu đang đọc bị gỡ khỏi phiên hoặc bị xóa khỏi thư viện, Sessions đặt `document_id=null` và tăng `state_version`; người dùng chọn tài liệu còn lại nếu muốn tiếp tục đọc. Reports chỉ hiển thị danh sách PDF còn liên kết ở thời điểm truy vấn, trừ khi nhóm bổ sung lịch sử tài liệu riêng.

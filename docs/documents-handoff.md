@@ -1,5 +1,7 @@
 # A. Tổng quan và trạng thái bàn giao
 
+**Cập nhật tích hợp ngày 21/11/2026:** Trên nhánh Trang hiện tại, Auth/Sessions đã được triển khai; Sessions có `detach_document` và Evaluation có giao diện tạo phiên gắn một PDF. Reports đọc thời gian phiên từ Sessions và cắt sự kiện AI vượt cuối phiên tại mốc kết thúc trong timeline/CSV. Documents quản lý file và liên kết `document_id`; phép tính thời gian nằm ở Sessions/Reports. Các đoạn bên dưới mô tả trạng thái bàn giao Documents độc lập trước khi tích hợp, nên cần đọc cùng cập nhật này.
+
 FocusStudy hỗ trợ sinh viên tự học, quản lý phiên và đọc tài liệu PDF. Documents do Trang phụ trách, cung cấp thư viện tài liệu riêng theo user để Sessions sử dụng. PDF nằm trên filesystem; SQLite chỉ chứa metadata.
 Đã triển khai ORM, repository, storage, service, năm endpoint, migration có kiểm tra prerequisite, test và component React thử upload/tìm/đọc/xóa. Các lớp Documents đã chạy qua FastAPI TestClient với SQLite và filesystem thật trong thư mục tạm.
 Chưa tích hợp production: Auth vẫn trả 501; bảng users và migration Auth chưa có; Sessions chưa cung cấp detach_document. Vì vậy không thể demo đăng nhập và CRUD toàn luồng thật. Không có bypass xác thực production. Hàm detach và danh tính chỉ được thay thế trong test.
