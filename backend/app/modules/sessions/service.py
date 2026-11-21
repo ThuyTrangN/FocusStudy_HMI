@@ -82,6 +82,10 @@ def create(body: CreateSession, user: UserModel, db: Session) -> SessionSnapshot
     """Create a new study session, ensuring at most one active session per user."""
     repo = Repository(db)
 
+    if body.evaluation_id:
+        from ..evaluation.service import validate_link
+        validate_link(db, user.id, body.evaluation_id, body.condition)
+
     # Enforce single open session per user rule
     open_session = repo.get_open_session_for_user(user.id)
     if open_session:
@@ -335,11 +339,18 @@ def detach_document(db: Session, user_id: str | UUID, document_id: str | UUID) -
 
 def delete_session(sid: UUID, user: UserModel, db: Session) -> None:
     """Delete a single session (cascade), preserving documents."""
+    from ..evaluation.repository import begin_write
+    begin_write(db)
     repo = Repository(db)
     session = repo.get_session_by_id(str(sid))
     if not session or session.owner_id != user.id:
         raise NotFoundError(message="Không tìm thấy phiên học.")
 
+    if session.evaluation_id and session.status == "completed":
+        from ..evaluation.models import FinalSurveyRecord
+        final = db.get(FinalSurveyRecord, session.evaluation_id)
+        if final:
+            db.delete(final)
     repo.delete_session(session)
     db.commit()
 
@@ -349,11 +360,5 @@ def delete_study_data(user: UserModel, db: Session) -> None:
     repo = Repository(db)
     repo.delete_all_study_data_for_user(user.id)
 
-    # Also clean up evaluations owned by user if table exists
-    try:
-        eval_del = text("DELETE FROM evaluations WHERE owner_id = :owner_id")
-        db.execute(eval_del, {"owner_id": user.id})
-    except Exception:
-        pass
-
+    db.execute(text("DELETE FROM evaluations WHERE owner_id = :owner_id"), {"owner_id": user.id})
     db.commit()

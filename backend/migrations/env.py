@@ -11,6 +11,7 @@ from backend.app.core.database import Base, open_engine
 import backend.app.modules.auth.models  # noqa: F401
 import backend.app.modules.sessions.models  # noqa: F401
 import backend.app.modules.support.models  # noqa: F401
+import backend.app.modules.evaluation.models
 import backend.app.modules.documents.models  # noqa: F401
 
 engine = open_engine(Settings.load().db)
