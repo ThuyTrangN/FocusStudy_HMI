@@ -1,6 +1,8 @@
 from alembic import context
 from backend.app.core.config import Settings
 from backend.app.core.database import Base, open_engine
+# Import support mappings so their tables are included in autogeneration.
+from backend.app.modules.support import models as support_models  # noqa: F401
 
 engine = open_engine(Settings.load().db)
 try:

@@ -32,3 +32,17 @@ Vite dùng cổng 8082 và proxy API đến 8000. Swagger local ở http://local
 
 ## Giới hạn
 Health và trạng thái model dùng được. API nghiệp vụ trả 501, WS gửi lỗi rồi đóng. Xem docs/implementation-status.md, docs/contracts.md, docs/architecture.md và docs/module-ownership.md trước khi nối module.
+
+## Chạy thử L2CS bằng webcam thật (Windows)
+Tạo môi trường vision riêng để không cài PyTorch vào backend API. Tải checkpoint `L2CSNet_gaze360.pkl` theo hướng dẫn trong [repo L2CS-Net](https://github.com/Ahmednull/L2CS-Net) và đặt tại `models/L2CSNet_gaze360.pkl` (thư mục `models/` không commit vào Git).
+
+```powershell
+python -m venv .venv-vision
+.\.venv-vision\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r backend/requirements-vision.txt
+python -m pip install git+https://github.com/Ahmednull/L2CS-Net.git
+python -m backend.scripts.run_l2cs_webcam --checkpoint models/L2CSNet_gaze360.pkl --camera 0 --device cpu
+```
+
+Nhấn `q` hoặc `Esc` để thoát cửa sổ. Nếu máy có GPU CUDA tương thích, đổi `--device cuda:0`; nếu không mở được camera mặc định, thử `--camera 1`. Demo này dùng OpenCV Haar face detector độc lập để chạy trước khi tích hợp với matching của Vision; khi phát hiện 0 hoặc nhiều hơn 1 mặt, nó không hiển thị góc gaze. Phép đo là yaw/pitch của model, chưa phải gaze đã calibration theo màn hình.
