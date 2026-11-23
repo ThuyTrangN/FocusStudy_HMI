@@ -8,9 +8,18 @@ def get_storage(request: Request):
 
 
 def get_detach():
-    # Huy supplies detach_document(db, user_id, document_id), no commit.
+    """Return sessions.service.detach_document callback. Huy supplies this."""
     from ..sessions import service
     callback = getattr(service, "detach_document", None)
     if callback is None:
         raise unavailable("sessions.detach_document")
+    return callback
+
+
+def get_count_sessions():
+    """Return sessions.service.count_sessions_using_document callback."""
+    from ..sessions import service
+    callback = getattr(service, "count_sessions_using_document", None)
+    if callback is None:
+        raise unavailable("sessions.count_sessions_using_document")
     return callback

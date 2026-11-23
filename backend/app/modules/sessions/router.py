@@ -1,7 +1,7 @@
 """FocusStudy Sessions API Router.
 
 Exposes REST endpoints for session lifecycle, listing, snapshots,
-document attachment, and study data cleanup.
+document attachment, multi-document linking, and study data cleanup.
 """
 
 from uuid import UUID
@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from . import service
-from .schemas import CreateSession, DocumentCommand, SessionSnapshot, Status
+from .schemas import CreateSession, DocumentCommand, SessionDocumentList, SessionSnapshot, Status
 from ..auth.models import UserModel
 from ...core.contracts import Command, Page
 from ...core.database import get_db
@@ -58,7 +58,6 @@ def start_session(
     user: UserModel = Depends(require_identity),
     db: Session = Depends(get_db),
 ) -> SessionSnapshot:
-    """Start an initialized study session."""
     return service.start_session(sid=sid, body=body, user=user, db=db)
 
 
@@ -69,7 +68,6 @@ def pause_session(
     user: UserModel = Depends(require_identity),
     db: Session = Depends(get_db),
 ) -> SessionSnapshot:
-    """Pause an active study session."""
     return service.pause_session(sid=sid, body=body, user=user, db=db)
 
 
@@ -80,7 +78,6 @@ def break_session(
     user: UserModel = Depends(require_identity),
     db: Session = Depends(get_db),
 ) -> SessionSnapshot:
-    """Take a short break from the session."""
     return service.break_session(sid=sid, body=body, user=user, db=db)
 
 
@@ -91,7 +88,6 @@ def resume_session(
     user: UserModel = Depends(require_identity),
     db: Session = Depends(get_db),
 ) -> SessionSnapshot:
-    """Resume session after pause or break."""
     return service.resume_session(sid=sid, body=body, user=user, db=db)
 
 
@@ -102,7 +98,6 @@ def finish_session(
     user: UserModel = Depends(require_identity),
     db: Session = Depends(get_db),
 ) -> SessionSnapshot:
-    """Complete a study session."""
     return service.finish_session(sid=sid, body=body, user=user, db=db)
 
 
@@ -113,7 +108,6 @@ def cancel_session(
     user: UserModel = Depends(require_identity),
     db: Session = Depends(get_db),
 ) -> SessionSnapshot:
-    """Cancel a study session."""
     return service.cancel_session(sid=sid, body=body, user=user, db=db)
 
 
@@ -123,7 +117,6 @@ def delete_session(
     user: UserModel = Depends(require_identity),
     db: Session = Depends(get_db),
 ) -> None:
-    """Delete a study session and associated intervals/commands."""
     return service.delete_session(sid=sid, user=user, db=db)
 
 
@@ -132,9 +125,10 @@ def delete_study_data(
     user: UserModel = Depends(require_identity),
     db: Session = Depends(get_db),
 ) -> None:
-    """Delete all study data for current user, preserving account and documents."""
     return service.delete_study_data(user=user, db=db)
 
+
+# -- Legacy single-document endpoint (backward compatible) --------------------
 
 @router.put("/sessions/{sid}/document", status_code=200)
 def attach_document(
@@ -143,5 +137,50 @@ def attach_document(
     user: UserModel = Depends(require_identity),
     db: Session = Depends(get_db),
 ) -> SessionSnapshot:
-    """Attach or detach a PDF document from a session."""
+    """Set or clear the active PDF for a session (legacy, still supported)."""
     return service.attach_document(sid=sid, body=body, user=user, db=db)
+
+
+# -- Multi-document session-PDF endpoints -------------------------------------
+
+@router.get("/sessions/{sid}/documents", status_code=200)
+def list_session_documents(
+    sid: UUID,
+    user: UserModel = Depends(require_identity),
+    db: Session = Depends(get_db),
+) -> SessionDocumentList:
+    """List all PDFs linked to a session."""
+    return service.list_session_documents(sid=sid, user=user, db=db)
+
+
+@router.put("/sessions/{sid}/documents/{did}", status_code=200)
+def add_session_document(
+    sid: UUID,
+    did: UUID,
+    user: UserModel = Depends(require_identity),
+    db: Session = Depends(get_db),
+) -> SessionDocumentList:
+    """Link a PDF to a session. Idempotent if already linked."""
+    return service.add_session_document(sid=sid, did=did, user=user, db=db)
+
+
+@router.delete("/sessions/{sid}/documents/{did}", status_code=200)
+def remove_session_document(
+    sid: UUID,
+    did: UUID,
+    user: UserModel = Depends(require_identity),
+    db: Session = Depends(get_db),
+) -> SessionDocumentList:
+    """Unlink a PDF from a session."""
+    return service.remove_session_document(sid=sid, did=did, user=user, db=db)
+
+
+@router.put("/sessions/{sid}/active-document/{did}", status_code=200)
+def select_active_document(
+    sid: UUID,
+    did: UUID,
+    user: UserModel = Depends(require_identity),
+    db: Session = Depends(get_db),
+) -> SessionDocumentList:
+    """Set which linked PDF is currently being read."""
+    return service.select_active_document(sid=sid, did=did, user=user, db=db)

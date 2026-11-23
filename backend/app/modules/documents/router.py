@@ -4,9 +4,9 @@ from sqlalchemy.orm import Session
 from ...core.database import get_db
 from ...core.dependencies import require_identity
 from ...core.errors import STUB_RESPONSES
-from ...core.contracts import Page
+from ...core.contracts import Page, Model
 from .schemas import Document
-from .dependencies import get_storage, get_detach
+from .dependencies import get_storage, get_detach, get_count_sessions
 from . import service
 
 router = APIRouter(tags=["documents"], responses=STUB_RESPONSES)
@@ -26,6 +26,22 @@ def metadata(did: UUID, user=Depends(require_identity), db: Session=Depends(get_
 @router.get("/documents/{did}/file", response_class=Response, responses={200: {"content": {"application/pdf": {}}}})
 def read_file(did: UUID, user=Depends(require_identity), db: Session=Depends(get_db), storage=Depends(get_storage)):
     return Response(service.read_file(db, user.id, did, storage), media_type="application/pdf", headers={"Cache-Control":"private, no-store", "X-Content-Type-Options":"nosniff"})
+
+
+class DocumentUsage(Model):
+    """Number of sessions that reference this document."""
+    document_id: UUID
+    session_count: int
+
+
+@router.get("/documents/{did}/usage")
+def usage(did: UUID, user=Depends(require_identity), db: Session=Depends(get_db), count_fn=Depends(get_count_sessions)) -> DocumentUsage:
+    """Return how many sessions reference this document (for pre-delete confirmation UI)."""
+    # Verify ownership first
+    service.get_owned_document(db, user.id, did)
+    n = count_fn(db, str(did))
+    return DocumentUsage(document_id=did, session_count=n)
+
 
 @router.delete("/documents/{did}", status_code=204)
 def delete_document(did: UUID, user=Depends(require_identity), db: Session=Depends(get_db), storage=Depends(get_storage), detach=Depends(get_detach)):

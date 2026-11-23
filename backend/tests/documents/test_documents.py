@@ -30,7 +30,7 @@ def env(tmp_path, monkeypatch):
     a,b = str(uuid4()),str(uuid4())
     with engine.begin() as conn:
         conn.execute(
-            text("insert into users(id,email_normalized,name,password_hash,created_at) values (:a,:ae,:an,:ph,:ts),(:b,:be,:bn,:ph,:ts)"),
+            text("insert into users(id,email_normalized,name,password_hash,role,created_at) values (:a,:ae,:an,:ph,'user',:ts),(:b,:be,:bn,:ph,'user',:ts)"),
             dict(a=a,ae=f"{a}@t.test",an="UserA",b=b,be=f"{b}@t.test",bn="UserB",ph="x",ts="2026-01-01 00:00:00.000000"),
         )
     storage=FileStorage(tmp_path/'files')

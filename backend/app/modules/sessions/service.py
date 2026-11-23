@@ -1,22 +1,25 @@
 """FocusStudy Sessions Service.
 
 Implements study session creation, listing, snapshots, lifecycle transitions,
-concurrency state versioning, command idempotency, timer intervals, and document linking.
+concurrency state versioning, command idempotency, timer intervals,
+multi-document linking (session_documents), and library-delete hooks.
 """
 
 from datetime import datetime, timezone
 import json
 from uuid import UUID, uuid4
 
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .models import SessionIntervalModel, StudySessionModel
+from .models import SessionDocumentModel, SessionIntervalModel, StudySessionModel
 from .repository import Repository
 from .schemas import (
     Capabilities,
     CreateSession,
     DocumentCommand,
+    SessionDocumentItem,
+    SessionDocumentList,
     SessionSnapshot,
     Status,
     SupportState,
@@ -34,6 +37,29 @@ from ...core.errors import ConflictError, ForbiddenError, NotFoundError
 from ..documents import service as documents_service
 
 
+# -- helpers ------------------------------------------------------------------
+
+TERMINAL_STATUSES = ("completed", "cancelled")
+
+
+def _require_session(repo: Repository, sid: UUID, user: UserModel) -> StudySessionModel:
+    """Load a session owned by user or raise 404."""
+    session = repo.get_session_by_id(str(sid))
+    if not session or session.owner_id != user.id:
+        raise NotFoundError(message="Khong tim thay phien hoc.")
+    return session
+
+
+def _require_mutable(session: StudySessionModel) -> None:
+    """Raise 409 if session is in a terminal state (completed/cancelled)."""
+    if session.status in TERMINAL_STATUSES:
+        raise ConflictError(
+            code="SESSION_TERMINATED",
+            message="Phien hoc da ket thuc; khong the thay doi.",
+            details={"status": session.status},
+        )
+
+
 def build_snapshot(
     session: StudySessionModel,
     intervals: list[SessionIntervalModel],
@@ -43,7 +69,6 @@ def build_snapshot(
     """Build a complete SessionSnapshot adhering to contracts and calculating live durations."""
     active_ms, paused_ms, break_ms = compute_durations(intervals, now)
 
-    # Capabilities computed dynamically per system design
     capabilities = Capabilities(head=False, gaze=False)
 
     def to_utc(dt: datetime | None) -> datetime | None:
@@ -78,20 +103,21 @@ def build_snapshot(
     )
 
 
+# -- CRUD ---------------------------------------------------------------------
+
 def create(body: CreateSession, user: UserModel, db: Session) -> SessionSnapshot:
     """Create a new study session, ensuring at most one active session per user."""
     repo = Repository(db)
 
-    # Enforce single open session per user rule
     open_session = repo.get_open_session_for_user(user.id)
     if open_session:
         raise ConflictError(
             code="ACTIVE_SESSION_EXISTS",
-            message="Người dùng đang có một phiên học chưa kết thúc.",
+            message="Nguoi dung dang co mot phien hoc chua ket thuc.",
             details={"active_session_id": open_session.id},
         )
 
-    # Validate document owner if document_id is provided
+    # Validate document owner if initial document_id is provided
     if body.document_id:
         documents_service.get_owned_document(db, user.id, body.document_id)
 
@@ -109,7 +135,10 @@ def create(body: CreateSession, user: UserModel, db: Session) -> SessionSnapshot
         evaluation_id=str(body.evaluation_id) if body.evaluation_id else None,
     )
 
-    # Initialize support state (enabled=1 if condition is B, default 0)
+    # Also create the junction link when creating with a document
+    if body.document_id:
+        repo.link_document(session_id, str(body.document_id), now)
+
     support_enabled = 1 if body.condition == "B" else 0
     support_record = repo.get_or_create_support_state(session_id, enabled=support_enabled)
 
@@ -145,15 +174,15 @@ def list_sessions(
 def snapshot(sid: UUID, user: UserModel, db: Session) -> SessionSnapshot:
     """Retrieve full detail snapshot for a session."""
     repo = Repository(db)
-    session = repo.get_session_by_id(str(sid))
-    if not session or session.owner_id != user.id:
-        raise NotFoundError(message="Không tìm thấy phiên học.")
+    session = _require_session(repo, sid, user)
 
     now = datetime.now(timezone.utc)
     intervals = repo.get_intervals(session.id)
     support = repo.get_support_state(session.id)
     return build_snapshot(session, intervals, support, now)
 
+
+# -- Lifecycle commands -------------------------------------------------------
 
 def execute_lifecycle_command(
     sid: UUID,
@@ -164,9 +193,7 @@ def execute_lifecycle_command(
 ) -> SessionSnapshot:
     """Execute lifecycle transition command with deduplication and state version check."""
     repo = Repository(db)
-    session = repo.get_session_by_id(str(sid))
-    if not session or session.owner_id != user.id:
-        raise NotFoundError(message="Không tìm thấy phiên học.")
+    session = _require_session(repo, sid, user)
 
     # 1. Command deduplication check
     payload_dict = body.model_dump()
@@ -175,12 +202,11 @@ def execute_lifecycle_command(
 
     if existing_cmd:
         if existing_cmd.payload_hash == payload_hash:
-            # Idempotent response: return previously cached result
             data = json.loads(existing_cmd.result_json)
             return SessionSnapshot.model_validate(data)
         raise ConflictError(
             code="COMMAND_PAYLOAD_MISMATCH",
-            message="event_id đã tồn tại nhưng nội dung payload khác.",
+            message="event_id da ton tai nhung noi dung payload khac.",
         )
 
     # 2. Version check (optimistic concurrency control)
@@ -232,34 +258,25 @@ def execute_lifecycle_command(
 
 
 def start_session(sid: UUID, body: Command, user: UserModel, db: Session) -> SessionSnapshot:
-    """Start an initialized (ready) study session."""
     return execute_lifecycle_command(sid, "start", body, user, db)
 
-
 def pause_session(sid: UUID, body: Command, user: UserModel, db: Session) -> SessionSnapshot:
-    """Pause an active study session."""
     return execute_lifecycle_command(sid, "pause", body, user, db)
 
-
 def break_session(sid: UUID, body: Command, user: UserModel, db: Session) -> SessionSnapshot:
-    """Transition session to short break."""
     return execute_lifecycle_command(sid, "break", body, user, db)
 
-
 def resume_session(sid: UUID, body: Command, user: UserModel, db: Session) -> SessionSnapshot:
-    """Resume session back to active study from pause or break."""
     return execute_lifecycle_command(sid, "resume", body, user, db)
 
-
 def finish_session(sid: UUID, body: Command, user: UserModel, db: Session) -> SessionSnapshot:
-    """Complete a study session."""
     return execute_lifecycle_command(sid, "finish", body, user, db)
 
-
 def cancel_session(sid: UUID, body: Command, user: UserModel, db: Session) -> SessionSnapshot:
-    """Cancel a study session."""
     return execute_lifecycle_command(sid, "cancel", body, user, db)
 
+
+# -- Legacy single-document attach (backward-compatible) ----------------------
 
 def attach_document(
     sid: UUID,
@@ -267,11 +284,10 @@ def attach_document(
     user: UserModel,
     db: Session,
 ) -> SessionSnapshot:
-    """Attach or detach a PDF document to/from a session with version and deduplication checks."""
+    """Set or clear the active document_id on a session. Also creates the junction link."""
     repo = Repository(db)
-    session = repo.get_session_by_id(str(sid))
-    if not session or session.owner_id != user.id:
-        raise NotFoundError(message="Không tìm thấy phiên học.")
+    session = _require_session(repo, sid, user)
+    _require_mutable(session)
 
     payload_dict = body.model_dump()
     payload_hash = compute_payload_hash(payload_dict)
@@ -283,15 +299,16 @@ def attach_document(
             return SessionSnapshot.model_validate(data)
         raise ConflictError(
             code="COMMAND_PAYLOAD_MISMATCH",
-            message="event_id đã tồn tại nhưng nội dung payload khác.",
+            message="event_id da ton tai nhung noi dung payload khac.",
         )
 
-    # Concurrency version check
     validate_version(body.expected_state_version, session.state_version)
 
-    # Validate document ownership if attaching a new document
     if body.document_id:
         documents_service.get_owned_document(db, user.id, body.document_id)
+        # Ensure junction link exists (idempotent)
+        if not repo.get_session_document_link(session.id, str(body.document_id)):
+            repo.link_document(session.id, str(body.document_id), datetime.now(timezone.utc))
 
     session.document_id = str(body.document_id) if body.document_id else None
     session.state_version += 1
@@ -314,14 +331,108 @@ def attach_document(
     return result_snapshot
 
 
-def detach_document(db: Session, user_id: str | UUID, document_id: str | UUID) -> None:
-    """Detach a deleted document from all matching user sessions; bump state_version.
+# -- Multi-document session-PDF API ------------------------------------------
 
-    Called by the Documents service *within its own delete transaction* — must NOT commit.
-    The caller (Documents) owns the transaction boundary.
+def list_session_documents(sid: UUID, user: UserModel, db: Session) -> SessionDocumentList:
+    """List all PDFs linked to a session with the active document_id."""
+    repo = Repository(db)
+    session = _require_session(repo, sid, user)
+    links = repo.list_linked_documents(session.id)
+
+    def to_utc(dt: datetime) -> datetime:
+        return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
+
+    items = [
+        SessionDocumentItem(document_id=UUID(lk.document_id), linked_at=to_utc(lk.linked_at))
+        for lk in links
+    ]
+    return SessionDocumentList(
+        items=items,
+        active_document_id=UUID(session.document_id) if session.document_id else None,
+        state_version=session.state_version,
+    )
+
+
+def add_session_document(sid: UUID, did: UUID, user: UserModel, db: Session) -> SessionDocumentList:
+    """Link a PDF to a session. No-op if already linked. Session must be mutable."""
+    repo = Repository(db)
+    session = _require_session(repo, sid, user)
+    _require_mutable(session)
+
+    # Verify document exists and belongs to this user
+    documents_service.get_owned_document(db, user.id, did)
+
+    did_str = str(did)
+    if not repo.get_session_document_link(session.id, did_str):
+        repo.link_document(session.id, did_str, datetime.now(timezone.utc))
+        session.state_version += 1
+        db.commit()
+    else:
+        # Already linked -- idempotent
+        pass
+
+    return list_session_documents(sid, user, db)
+
+
+def remove_session_document(sid: UUID, did: UUID, user: UserModel, db: Session) -> SessionDocumentList:
+    """Unlink a PDF from a session. If it was the active doc, clear document_id."""
+    repo = Repository(db)
+    session = _require_session(repo, sid, user)
+    _require_mutable(session)
+
+    did_str = str(did)
+    removed = repo.unlink_document(session.id, did_str)
+    if removed:
+        # If the removed doc was the actively-read document, clear it
+        if session.document_id == did_str:
+            session.document_id = None
+        session.state_version += 1
+        db.commit()
+
+    return list_session_documents(sid, user, db)
+
+
+def select_active_document(sid: UUID, did: UUID, user: UserModel, db: Session) -> SessionDocumentList:
+    """Set the actively-read PDF for a session. The PDF must be linked already."""
+    repo = Repository(db)
+    session = _require_session(repo, sid, user)
+    _require_mutable(session)
+
+    did_str = str(did)
+    if not repo.get_session_document_link(session.id, did_str):
+        raise NotFoundError(message="Tai lieu chua duoc lien ket voi phien hoc nay.")
+
+    if session.document_id != did_str:
+        session.document_id = did_str
+        session.state_version += 1
+        db.commit()
+
+    return list_session_documents(sid, user, db)
+
+
+# -- Library-delete hooks (called by Documents service) -----------------------
+
+def count_sessions_using_document(db: Session, document_id: str | UUID) -> int:
+    """Return the number of sessions that reference this document via the junction table."""
+    repo = Repository(db)
+    return repo.count_sessions_using_document(str(document_id))
+
+
+def detach_document(db: Session, user_id: str | UUID, document_id: str | UUID) -> None:
+    """Remove a document from all sessions belonging to user_id.
+
+    Called by the Documents service *within its own delete transaction*. Must NOT commit.
+    - Deletes all session_documents rows for this document.
+    - Clears document_id on any session where it was the active doc and bumps state_version.
     """
+    repo = Repository(db)
     uid_str = str(user_id)
     did_str = str(document_id)
+
+    # 1. Remove junction links (all sessions, not just this user, since FK will cascade anyway)
+    affected_session_ids = repo.unlink_document_from_all_sessions(did_str)
+
+    # 2. Clear document_id on sessions where this was the active document
     stmt = select(StudySessionModel).where(
         StudySessionModel.owner_id == uid_str,
         StudySessionModel.document_id == did_str,
@@ -330,16 +441,15 @@ def detach_document(db: Session, user_id: str | UUID, document_id: str | UUID) -
     for s in sessions:
         s.document_id = None
         s.state_version += 1
-    db.flush()  # Propagate changes into the caller's transaction without committing
+    db.flush()
 
+
+# -- Cleanup ------------------------------------------------------------------
 
 def delete_session(sid: UUID, user: UserModel, db: Session) -> None:
     """Delete a single session (cascade), preserving documents."""
     repo = Repository(db)
-    session = repo.get_session_by_id(str(sid))
-    if not session or session.owner_id != user.id:
-        raise NotFoundError(message="Không tìm thấy phiên học.")
-
+    session = _require_session(repo, sid, user)
     repo.delete_session(session)
     db.commit()
 
@@ -349,8 +459,8 @@ def delete_study_data(user: UserModel, db: Session) -> None:
     repo = Repository(db)
     repo.delete_all_study_data_for_user(user.id)
 
-    # Also clean up evaluations owned by user if table exists
     try:
+        from sqlalchemy import text
         eval_del = text("DELETE FROM evaluations WHERE owner_id = :owner_id")
         db.execute(eval_del, {"owner_id": user.id})
     except Exception:

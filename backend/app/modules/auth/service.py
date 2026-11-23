@@ -86,7 +86,7 @@ def register(body: Register, db: Session) -> User:
     db.commit()
     db.refresh(user)
 
-    return User(id=UUID(user.id), email=user.email_normalized, name=user.name)
+    return User(id=UUID(user.id), email=user.email_normalized, name=user.name, role=user.role)
 
 
 def login(body: Login, response: Response, db: Session, settings: Settings) -> LoginResult:
@@ -142,7 +142,7 @@ def login(body: Login, response: Response, db: Session, settings: Settings) -> L
 
     return LoginResult(
         csrf_token=csrf_token,
-        user=User(id=UUID(user.id), email=user.email_normalized, name=user.name),
+        user=User(id=UUID(user.id), email=user.email_normalized, name=user.name, role=user.role),
     )
 
 
@@ -164,7 +164,7 @@ def logout(
 
 def profile(user: UserModel) -> User:
     """Return the authenticated user profile."""
-    return User(id=UUID(user.id), email=user.email_normalized, name=user.name)
+    return User(id=UUID(user.id), email=user.email_normalized, name=user.name, role=user.role)
 
 
 def csrf(auth_session: AuthSessionModel) -> Token:

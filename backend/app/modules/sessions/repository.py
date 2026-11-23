@@ -1,14 +1,15 @@
 """FocusStudy Sessions Repository.
 
-Manages database persistence for study_sessions, session_intervals,
-commands (deduplication), and support_states within the caller's transaction.
+Manages database persistence for study_sessions, session_documents,
+session_intervals, commands (deduplication), and support_states
+within the caller's transaction.
 """
 
 from datetime import datetime
-from sqlalchemy import delete, desc, select, update
+from sqlalchemy import delete, desc, func, select, update
 from sqlalchemy.orm import Session
 
-from .models import CommandModel, SessionIntervalModel, StudySessionModel
+from .models import CommandModel, SessionDocumentModel, SessionIntervalModel, StudySessionModel
 from ..support.models import SupportStateModel
 
 
@@ -17,6 +18,8 @@ class Repository:
 
     def __init__(self, session: Session):
         self.session = session
+
+    # -- Study sessions -------------------------------------------------------
 
     def get_open_session_for_user(self, user_id: str) -> StudySessionModel | None:
         """Find an ongoing session for the user (status in ready/running/paused/break)."""
@@ -47,7 +50,6 @@ class Repository:
             query = query.where(StudySessionModel.status == status)
 
         if cursor:
-            # Cursor is the ISO timestamp of created_at
             try:
                 cursor_dt = datetime.fromisoformat(cursor)
                 query = query.where(StudySessionModel.created_at < cursor_dt)
@@ -92,6 +94,64 @@ class Repository:
         self.session.flush()
         return session_obj
 
+    # -- Session-document links -----------------------------------------------
+
+    def get_session_document_link(self, session_id: str, document_id: str) -> SessionDocumentModel | None:
+        """Check whether a specific PDF is already linked to the session."""
+        stmt = select(SessionDocumentModel).where(
+            SessionDocumentModel.session_id == session_id,
+            SessionDocumentModel.document_id == document_id,
+        )
+        return self.session.scalar(stmt)
+
+    def link_document(self, session_id: str, document_id: str, linked_at: datetime) -> SessionDocumentModel:
+        """Create a session-document link row. Caller ensures no duplicate."""
+        link = SessionDocumentModel(session_id=session_id, document_id=document_id, linked_at=linked_at)
+        self.session.add(link)
+        self.session.flush()
+        return link
+
+    def unlink_document(self, session_id: str, document_id: str) -> bool:
+        """Remove a session-document link. Returns True if a row was deleted."""
+        stmt = delete(SessionDocumentModel).where(
+            SessionDocumentModel.session_id == session_id,
+            SessionDocumentModel.document_id == document_id,
+        )
+        result = self.session.execute(stmt)
+        self.session.flush()
+        return result.rowcount > 0  # type: ignore[union-attr]
+
+    def list_linked_documents(self, session_id: str) -> list[SessionDocumentModel]:
+        """Return all document links for a session ordered by linked_at."""
+        stmt = (
+            select(SessionDocumentModel)
+            .where(SessionDocumentModel.session_id == session_id)
+            .order_by(SessionDocumentModel.linked_at)
+        )
+        return list(self.session.scalars(stmt).all())
+
+    def count_sessions_using_document(self, document_id: str) -> int:
+        """Count how many sessions reference this document (via junction table)."""
+        stmt = select(func.count()).where(SessionDocumentModel.document_id == document_id)
+        return self.session.scalar(stmt) or 0
+
+    def unlink_document_from_all_sessions(self, document_id: str) -> list[str]:
+        """Remove all session links for a document. Returns affected session_ids."""
+        # Fetch affected session IDs before deleting
+        affected_stmt = select(SessionDocumentModel.session_id).where(
+            SessionDocumentModel.document_id == document_id,
+        )
+        affected_ids = list(self.session.scalars(affected_stmt).all())
+
+        del_stmt = delete(SessionDocumentModel).where(
+            SessionDocumentModel.document_id == document_id,
+        )
+        self.session.execute(del_stmt)
+        self.session.flush()
+        return affected_ids
+
+    # -- Timer intervals ------------------------------------------------------
+
     def get_open_interval(self, session_id: str) -> SessionIntervalModel | None:
         """Retrieve the currently open timer interval (ended_at IS NULL)."""
         stmt = (
@@ -132,6 +192,8 @@ class Repository:
         )
         return list(self.session.scalars(stmt).all())
 
+    # -- Command deduplication ------------------------------------------------
+
     def get_command(self, session_id: str, event_id: str) -> CommandModel | None:
         """Look up a previous command by (session_id, event_id) for idempotency deduplication."""
         stmt = (
@@ -165,6 +227,8 @@ class Repository:
         self.session.flush()
         return cmd
 
+    # -- Support state --------------------------------------------------------
+
     def get_or_create_support_state(
         self,
         session_id: str,
@@ -184,19 +248,19 @@ class Repository:
         stmt = select(SupportStateModel).where(SupportStateModel.session_id == session_id)
         return self.session.scalar(stmt)
 
+    # -- Cleanup --------------------------------------------------------------
+
     def delete_session(self, session: StudySessionModel) -> None:
-        """Cascade delete a study session (intervals, commands, support_state via FK cascade)."""
+        """Cascade delete a study session (intervals, commands, support_state, links via FK cascade)."""
         self.session.delete(session)
         self.session.flush()
 
     def delete_all_study_data_for_user(self, user_id: str) -> None:
         """Delete all study sessions and associated data for a user in a single transaction."""
-        # Query all session IDs for the user
         sessions_stmt = select(StudySessionModel.id).where(StudySessionModel.owner_id == user_id)
         session_ids = list(self.session.scalars(sessions_stmt).all())
 
         if session_ids:
-            # Delete sessions, cascading to intervals, commands, and support states
             del_stmt = delete(StudySessionModel).where(StudySessionModel.id.in_(session_ids))
             self.session.execute(del_stmt)
             self.session.flush()

@@ -91,3 +91,18 @@ def require_auth_session(
     """Dependency that returns the authenticated AuthSessionModel."""
     _, auth_session = identity
     return auth_session
+
+
+def require_admin(
+    user: UserModel = Depends(require_identity),
+) -> UserModel:
+    """Dependency that requires the authenticated user to have admin role.
+
+    Returns 401 if not logged in (via require_identity), 403 if role is not admin.
+    """
+    if user.role != "admin":
+        raise ForbiddenError(
+            message="Yeu cau quyen quan tri vien.",
+            details={"reason": "admin_required"},
+        )
+    return user

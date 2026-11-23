@@ -1,7 +1,7 @@
 """FocusStudy Sessions ORM Models.
 
-Defines study_sessions, session_intervals, and commands tables
-adhering strictly to docs/database-design.md.
+Defines study_sessions, session_documents, session_intervals, and commands tables.
+session_documents is the many-to-many junction between sessions and PDF documents.
 """
 
 from datetime import datetime, timezone
@@ -21,8 +21,37 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from ...core.database import Base
 
 
+class SessionDocumentModel(Base):
+    """Many-to-many link between a study session and a PDF document.
+
+    Composite PK (session_id, document_id) prevents duplicate links.
+    Adding the same PDF again is a no-op rather than an error.
+    """
+
+    __tablename__ = "session_documents"
+
+    session_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("study_sessions.id", ondelete="CASCADE"), primary_key=True
+    )
+    document_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("documents.id", ondelete="CASCADE"), primary_key=True
+    )
+    linked_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
+    )
+
+    __table_args__ = (
+        Index("ix_session_documents_document", "document_id"),
+    )
+
+
 class StudySessionModel(Base):
-    """Study session tracking lifecycle, condition, activity mode, and version."""
+    """Study session tracking lifecycle, condition, activity mode, and version.
+
+    document_id is kept as the "currently reading" active PDF.  The full set of
+    linked PDFs lives in session_documents.  Legacy rows that predate the junction
+    table are backfilled by migration 0003.
+    """
 
     __tablename__ = "study_sessions"
 
@@ -30,6 +59,7 @@ class StudySessionModel(Base):
     owner_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
     )
+    # Active (currently reading) document -- must also appear in session_documents
     document_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     evaluation_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     goal: Mapped[str] = mapped_column(Text, nullable=False)
@@ -60,6 +90,11 @@ class StudySessionModel(Base):
         back_populates="session",
         cascade="all, delete-orphan",
         order_by="CommandModel.received_at",
+    )
+    linked_documents: Mapped[list["SessionDocumentModel"]] = relationship(
+        "SessionDocumentModel",
+        cascade="all, delete-orphan",
+        order_by="SessionDocumentModel.linked_at",
     )
 
     __table_args__ = (
