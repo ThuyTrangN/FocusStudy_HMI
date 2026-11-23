@@ -1,1 +1,15 @@
 body { font: 1rem/1.5 system-ui, sans-serif; margin: 3rem; color: #233244; }
+
+.reports { max-width: 960px; margin: 2rem auto; }
+.reports select { display: block; width: 100%; padding: .75rem; margin: .5rem 0; }
+.reports button, nav button { padding: .65rem 1rem; margin: .35rem .5rem .35rem 0; cursor: pointer; }
+.reports button:disabled { cursor: default; opacity: .6; }
+.reports :focus-visible, nav :focus-visible { outline: 3px solid #1265b0; outline-offset: 3px; }
+.report-metrics { display: grid; grid-template-columns: repeat(auto-fit,minmax(150px,1fr)); gap: 1rem; }
+.report-metrics div { background: #edf4f8; padding: 1rem; border-radius: 8px; }
+.report-metrics dd { margin: .4rem 0 0; font-size: 1.4rem; font-weight: 650; }
+.report-note { color: #49596b; font-size: .9rem; }
+.report-timeline li { padding: .5rem 0; }
+.reports [role=alert] { color: #a62121; }
+.report-message.warning { color: #805500; }
+@media(max-width:600px) { body { margin: 1rem; } }

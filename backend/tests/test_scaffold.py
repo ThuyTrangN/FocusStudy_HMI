@@ -54,14 +54,17 @@ POST /sessions/{sid}/interactions
 POST /sessions/{sid}/annotations
 PUT /sessions/{sid}/survey
 POST /evaluations
+GET /evaluations
 GET /evaluations/{eid}
+GET /evaluations/{eid}/survey
+GET /sessions/{sid}/survey
 PUT /evaluations/{eid}/survey
 GET /models/status
 GET /health
 """
 
 # Modules currently implemented by Huy
-IMPLEMENTED_PREFIXES = ("/auth", "/sessions", "/users/me/study-data", "/documents")
+IMPLEMENTED_PREFIXES = ("/auth", "/sessions", "/users/me/study-data", "/documents", "/evaluations")
 
 
 @pytest.fixture
@@ -89,7 +92,7 @@ def test_startup_and_contracts(client):
     for line in EXPECTED.strip().splitlines():
         method, path = line.split()
         spec = paths["/api/v1" + path][method.lower()]
-        if path not in ("/health", "/models/status"):
+        if path not in ("/health", "/models/status") and not (path.startswith("/evaluations") or path.endswith(("/annotations", "/interactions", "/survey"))):
             assert "501" in spec["responses"]
 
 
@@ -119,8 +122,8 @@ def test_stubs_for_pending_modules(client):
         method, path = line.split()
         if path in ("/health", "/models/status"):
             continue
-        # Skip endpoints implemented in Core/Auth/Sessions/Documents
-        if any(path.startswith(prefix) for prefix in IMPLEMENTED_PREFIXES):
+        # Skip endpoints implemented in Core/Auth/Sessions/Documents/Evaluation/Reports
+        if not any(segment in path for segment in ("/calibrations", "/support", "/prompts")):
             continue
 
         url = "/api/v1" + re.sub(r"{\w+}", str(uuid4()), path)

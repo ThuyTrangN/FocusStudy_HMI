@@ -15,7 +15,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision: str = "0003_session_docs_admin"
-down_revision: Union[str, None] = "documents_001"
+down_revision: Union[str, None] = "evaluation_002"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
@@ -39,12 +39,13 @@ def upgrade() -> None:
         "FROM study_sessions WHERE document_id IS NOT NULL"
     ))
 
-    # 3. Add role column to users (default 'user')
-    with op.batch_alter_table("users") as batch_op:
-        batch_op.add_column(sa.Column("role", sa.String(length=16), nullable=False, server_default="user"))
+    # 3. Add role column to users if not present (default 'user')
+    inspector = sa.inspect(conn)
+    cols = [c["name"] for c in inspector.get_columns("users")]
+    if "role" not in cols:
+        with op.batch_alter_table("users") as batch_op:
+            batch_op.add_column(sa.Column("role", sa.String(length=16), nullable=False, server_default="user"))
 
 
 def downgrade() -> None:
-    with op.batch_alter_table("users") as batch_op:
-        batch_op.drop_column("role")
     op.drop_table("session_documents")

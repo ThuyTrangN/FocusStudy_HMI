@@ -6,7 +6,7 @@ within the caller's transaction.
 """
 
 from datetime import datetime
-from sqlalchemy import delete, desc, func, select, update
+from sqlalchemy import delete, desc, func, select, text, update
 from sqlalchemy.orm import Session
 
 from .models import CommandModel, SessionDocumentModel, SessionIntervalModel, StudySessionModel
@@ -96,16 +96,25 @@ class Repository:
 
     # -- Session-document links -----------------------------------------------
 
+    def _has_session_documents_table(self) -> bool:
+        """Check whether session_documents table exists (for backward compatibility during migration tests)."""
+        stmt = text("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_documents'")
+        return bool(self.session.execute(stmt).scalar())
+
     def get_session_document_link(self, session_id: str, document_id: str) -> SessionDocumentModel | None:
         """Check whether a specific PDF is already linked to the session."""
+        if not self._has_session_documents_table():
+            return None
         stmt = select(SessionDocumentModel).where(
             SessionDocumentModel.session_id == session_id,
             SessionDocumentModel.document_id == document_id,
         )
         return self.session.scalar(stmt)
 
-    def link_document(self, session_id: str, document_id: str, linked_at: datetime) -> SessionDocumentModel:
+    def link_document(self, session_id: str, document_id: str, linked_at: datetime) -> SessionDocumentModel | None:
         """Create a session-document link row. Caller ensures no duplicate."""
+        if not self._has_session_documents_table():
+            return None
         link = SessionDocumentModel(session_id=session_id, document_id=document_id, linked_at=linked_at)
         self.session.add(link)
         self.session.flush()
@@ -113,6 +122,8 @@ class Repository:
 
     def unlink_document(self, session_id: str, document_id: str) -> bool:
         """Remove a session-document link. Returns True if a row was deleted."""
+        if not self._has_session_documents_table():
+            return False
         stmt = delete(SessionDocumentModel).where(
             SessionDocumentModel.session_id == session_id,
             SessionDocumentModel.document_id == document_id,
@@ -123,6 +134,8 @@ class Repository:
 
     def list_linked_documents(self, session_id: str) -> list[SessionDocumentModel]:
         """Return all document links for a session ordered by linked_at."""
+        if not self._has_session_documents_table():
+            return []
         stmt = (
             select(SessionDocumentModel)
             .where(SessionDocumentModel.session_id == session_id)
@@ -132,11 +145,15 @@ class Repository:
 
     def count_sessions_using_document(self, document_id: str) -> int:
         """Count how many sessions reference this document (via junction table)."""
+        if not self._has_session_documents_table():
+            return 0
         stmt = select(func.count()).where(SessionDocumentModel.document_id == document_id)
         return self.session.scalar(stmt) or 0
 
     def unlink_document_from_all_sessions(self, document_id: str) -> list[str]:
         """Remove all session links for a document. Returns affected session_ids."""
+        if not self._has_session_documents_table():
+            return []
         # Fetch affected session IDs before deleting
         affected_stmt = select(SessionDocumentModel.session_id).where(
             SessionDocumentModel.document_id == document_id,

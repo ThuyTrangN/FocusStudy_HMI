@@ -61,7 +61,7 @@ class StudySessionModel(Base):
     )
     # Active (currently reading) document -- must also appear in session_documents
     document_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
-    evaluation_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    evaluation_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("evaluations.id", ondelete="SET NULL"), nullable=True, index=True)
     goal: Mapped[str] = mapped_column(Text, nullable=False)
     planned_duration_ms: Mapped[int] = mapped_column(Integer, nullable=False)
     activity_mode: Mapped[str] = mapped_column(String(32), nullable=False)
