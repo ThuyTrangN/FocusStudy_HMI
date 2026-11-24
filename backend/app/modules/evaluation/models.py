@@ -9,6 +9,8 @@ def stamp(): return datetime.now(timezone.utc).isoformat()
 class EvaluationRecord(Base):
     __tablename__ = "evaluations"
     __table_args__ = (UniqueConstraint("owner_id", "request_id", name="uq_evaluations_owner_request"),)
+    consent_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    consented_at: Mapped[str | None] = mapped_column(String, nullable=True)
     request_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     participant_code: Mapped[str] = mapped_column(Text, Computed("json_extract(payload, '$.participant_code')"))
     order_code: Mapped[str] = mapped_column(Text, Computed("json_extract(payload, '$.order')"))
@@ -64,3 +66,33 @@ class AnnotationRecord(Base):
     event_id: Mapped[str] = mapped_column(String)
     payload: Mapped[str] = mapped_column(Text)
     __table_args__ = (UniqueConstraint("session_id", "event_id"), CheckConstraint("start_ms >= 0 AND end_ms >= start_ms"))
+
+
+class RevisionFields:
+    revision: Mapped[int] = mapped_column(Integer, primary_key=True)
+    payload: Mapped[str] = mapped_column(Text)
+    questionnaire_version: Mapped[str] = mapped_column(String(64))
+    editor_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    edited_at: Mapped[str | None] = mapped_column(String, nullable=True)
+    captured_at: Mapped[str] = mapped_column(String)
+    original_submitted_at: Mapped[str | None] = mapped_column(String, nullable=True)
+    provenance: Mapped[str] = mapped_column(String(32))
+
+
+def revision_constraints():
+    return (CheckConstraint("revision >= 1"),
+            CheckConstraint("questionnaire_version = json_extract(payload, '$.questionnaire_version')"),
+            CheckConstraint("(provenance = 'observed' AND editor_id IS NOT NULL AND edited_at IS NOT NULL) OR "
+                            "(provenance = 'legacy_snapshot' AND editor_id IS NULL AND edited_at IS NULL)"))
+
+
+class SessionSurveyRevision(RevisionFields, Base):
+    __tablename__ = "session_survey_revisions"
+    session_id: Mapped[str] = mapped_column(ForeignKey("session_surveys.session_id", ondelete="CASCADE"), primary_key=True)
+    __table_args__ = revision_constraints()
+
+
+class FinalSurveyRevision(RevisionFields, Base):
+    __tablename__ = "evaluation_survey_revisions"
+    evaluation_id: Mapped[str] = mapped_column(ForeignKey("evaluation_surveys.evaluation_id", ondelete="CASCADE"), primary_key=True)
+    __table_args__ = revision_constraints()

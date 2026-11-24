@@ -186,3 +186,12 @@ Bản này là thiết kế để review. Chưa tạo ORM/migration nghiệp v�
 Xóa phiên cascade liên kết session_documents và giữ file Documents. Gỡ tài liệu khỏi một phiên chỉ xóa liên kết đó, giữ file và các liên kết của phiên khác. Xóa PDF khỏi thư viện gỡ toàn bộ liên kết ở mọi phiên cùng owner, xóa metadata và file trong quy trình cleanup của Documents. Nếu PDF đang được chọn ở phiên bị ảnh hưởng, đặt `study_sessions.document_id=NULL` và tăng `state_version` trong cùng transaction. Nếu Reports cần giữ tên tài liệu sau khi xóa, chốt trường snapshot lịch sử riêng trước khi triển khai.
 
 Lịch sử mở/chuyển PDF và thời lượng theo tài liệu là phần có thể mở rộng sau. Đợt cơ bản lưu được tập tài liệu đã thêm vào phiên; tránh suy thời lượng đọc từ thời điểm thêm. Kiểm tra backfill, FK, xóa, retry và cạnh tranh thêm/gỡ trên DB tạm có dữ liệu phiên cũ.
+
+
+## Schema thực tế Evaluation head evaluation_003 — 24/11/2026
+Parent 0003_session_docs_admin, migration mới evaluation_003_feedback_history.py; không sửa migration đã phát hành.
+- evaluations thêm consent_version VARCHAR(64) nullable, consented_at nullable UTC text; không default/backfill; payload cũ nguyên vẹn.
+- session_survey_revisions: FK session_id → session_surveys.session_id CASCADE, PK(session_id,revision).
+- evaluation_survey_revisions: FK evaluation_id → evaluation_surveys.evaluation_id CASCADE, PK(evaluation_id,revision).
+- Cả hai: revision >=1; payload TEXT, questionnaire_version khớp JSON; editor_id users FK RESTRICT nullable; edited_at nullable; captured_at bắt buộc; original_submitted_at nullable; provenance observed yêu cầu editor/time, legacy_snapshot yêu cầu cả hai null.
+Không rebuild bảng generated columns; không có CHECK khóa version v1 trong schema cũ. SQLite BEGIN IMMEDIATE serialize max(revision)+1 và current upsert; mỗi thay đổi atomic, no-op không tăng revision. History chỉ append qua ứng dụng; không có endpoint sửa/xóa trực tiếp, nhưng cascade theo quyền xóa dữ liệu nghiên cứu hiện có. Snapshot legacy chỉ trước lần ghi đè đầu tiên, không trong migration, không giả lịch sử đã mất. Xem [evaluation-versioning.md](evaluation-versioning.md) cho provenance và test nâng bản sao fixture v1/fresh.

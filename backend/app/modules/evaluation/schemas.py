@@ -30,6 +30,7 @@ class EvaluationInput(Model):
     protocol_version: Literal["pilot-v1"] = "pilot-v1"
     phase: Literal["pilot"] = "pilot"
     consent: Literal[True]
+    consent_version: Literal["participation-demo-v1"] | None = None
 
     @field_validator("consent", mode="before")
     @classmethod
@@ -48,13 +49,56 @@ class SurveyAnswers(Model):
     helpfulness: Score | None
     control: Score
     self_reported_focus: Score
-class Survey(Model):
+class SurveyV1(Model):
     questionnaire_version: Literal["session-pilot-v1"]
     answers: SurveyAnswers
-class FinalSurvey(Model):
+class FinalSurveyV1(Model):
     questionnaire_version: Literal["sus-vi-pilot-v1"]
     sus_answers: list[Score] = Field(min_length=10, max_length=10)
     comments: str | None = Field(default=None, max_length=2000)
+Difficulty = Literal["login", "open_session", "choose_pdf", "read_pdf", "session_controls", "survey", "other"]
+Priority = Literal["pdf", "navigation", "session_controls", "prompts", "surveys", "performance", "other"]
+
+class SurveyV2(Model):
+    questionnaire_version: Literal["session-pilot-v2"]
+    answers: SurveyAnswers
+    difficulty_steps: list[Difficulty] | None = Field(default=None, min_length=1, max_length=3)
+    actual_experience: str | None = Field(default=None, min_length=1, max_length=2000)
+    expected_experience: str | None = Field(default=None, min_length=1, max_length=2000)
+    prompt_exposure: Literal["seen", "not_seen", "unsure"] | None = None
+    prompt_timeliness: Score | None = None
+    prompt_clarity: Score | None = None
+
+    @model_validator(mode="after")
+    def feedback(self):
+        if self.difficulty_steps and len(set(self.difficulty_steps)) != len(self.difficulty_steps):
+            raise ValueError("Duplicate difficulty steps")
+        for value in (self.actual_experience, self.expected_experience):
+            if value is not None and not value.strip():
+                raise ValueError("Use null for unanswered text")
+        if self.prompt_exposure == "seen":
+            if self.prompt_timeliness is None or self.prompt_clarity is None:
+                raise ValueError("Timeliness and clarity required when prompts were seen")
+        elif self.prompt_timeliness is not None or self.prompt_clarity is not None:
+            raise ValueError("Prompt scores must be null unless exposure is seen")
+        return self
+
+class FinalSurveyV2(Model):
+    questionnaire_version: Literal["sus-vi-pilot-v2"]
+    sus_answers: list[Score] = Field(min_length=10, max_length=10)
+    comments: str | None = Field(default=None, max_length=2000)
+    improvement_priority: list[Priority] | None = Field(default=None, min_length=1, max_length=3)
+
+    @field_validator("improvement_priority")
+    @classmethod
+    def unique_priorities(cls, value):
+        if value and len(set(value)) != len(value):
+            raise ValueError("Duplicate priorities")
+        return value
+
+Survey = Annotated[SurveyV1 | SurveyV2, Field(discriminator="questionnaire_version")]
+FinalSurvey = Annotated[FinalSurveyV1 | FinalSurveyV2, Field(discriminator="questionnaire_version")]
+
 class Accepted(Model):
     accepted: bool
 
@@ -66,6 +110,7 @@ class LinkedSession(Model):
     surveyed: bool
 
 class Evaluation(EvaluationInput):
+    consented_at: UTC | None = None
     id: UUID
     session_ids: list[UUID]
     sessions: list[LinkedSession]

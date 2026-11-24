@@ -75,3 +75,8 @@ Sau demo, ghi lại thứ tự và thời lượng nhóm duyệt, hai PDF tươn
 
 ## Luồng học chung 24/11/2026
 Tạo phiên A/B trả snapshot và chuyển sang StudyPanel bằng đúng ID; mở lại không tạo phiên. Điều khiển vòng đời chuyển về trang học. Khi hoàn tất, nút khảo sát mở đúng session_id/evaluation_id; tiến độ và SUS dựa vào backend. Không thay câu hỏi/schema/consent trong đợt này. Xem study-flow-handoff.md và implementation-status.md cho kết quả mới.
+
+
+## Backend khảo sát/version/consent/history — 24/11/2026
+Phần này thay mô tả “chưa có lịch sử” ở trên. Đã thêm v2 đề xuất, giữ nguyên v1, consent participation-demo-v1 (UTC server, legacy null), ETag/no-op, revision atomic và hai endpoint admin history. Model/schema/service/repository/router đi cùng migration evaluation_003 (parent 0003_session_docs_admin); không chạy migration trên DB thật.
+Hợp đồng đầy đủ, enum, nội dung cần nhóm duyệt, provenance và quy tắc xóa: [evaluation-versioning.md](evaluation-versioning.md). Catalogue JSON là nguồn nhãn chung cho API và UI; không thu nghiên cứu thật. Regression 107 backend pass, fixture migration mới/cũ integrity/FK tốt. Dashboard admin và xác nhận lại consent cũ chưa triển khai.
