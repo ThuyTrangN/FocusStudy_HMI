@@ -177,6 +177,18 @@ test("A/B shares session, refresh/navigation do not create, PDF and surveys comp
   await expect(
     page.getByRole("heading", { name: "Đọc tài liệu READ1", exact: true }),
   ).toBeVisible();
+  // Finish the same participant-created A/B workflow in the protected admin UI.
+  const evaluation=await call(page,"GET","/evaluations/"+first.evaluation_id);
+  const identity=await call(page,"GET","/auth/me");
+  adminFixture("role",identity.email);await page.reload();
+  await page.getByRole("button",{name:"Quản trị buổi thử",exact:true}).click();
+  await page.getByLabel("Mã người tham gia (khớp chính xác)").fill(evaluation.participant_code);
+  await page.getByRole("button",{name:"Áp dụng bộ lọc",exact:true}).click();
+  await page.getByRole("button",{name:"Xem buổi "+evaluation.participant_code,exact:true}).click();
+  await expect(page.getByText("Điểm SUS về khả dụng (0–100): 50",{exact:true})).toBeVisible();
+  const download=page.waitForEvent("download");
+  await page.getByRole("button",{name:"Tải CSV theo bộ lọc đã áp dụng",exact:true}).click();
+  expect(fs.readFileSync(await (await download).path(),"utf8")).toContain(evaluation.participant_code);
 });
 test("ordinary lifecycle, upload-link failure, explicit retry, responsive and keyboard", async ({
   page,
@@ -601,7 +613,7 @@ test("versioned surveys preserve v1, legacy consent, conditional scores and conf
   await page.unroute("**/api/v1"+record.path);
   await page.getByRole("button",{name:"Lưu câu trả lời",exact:true}).click();
   await expect(page.getByText("Đã lưu câu trả lời.",{exact:true})).toBeVisible();
-  for(const width of [375,1440]) {
+  for(const width of [375,768,1440]) {
     await page.setViewportSize({width,height:900});
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
     await page.screenshot({path:`../data/study-flow-tests/evaluation-v2-${width}.png`,fullPage:true});
@@ -698,7 +710,7 @@ test("admin reviews filtered current surveys, SUS zero, legacy history and CSV; 
   await expect(page.getByText("Chưa đủ trải nghiệm để đánh giá",{exact:true})).toHaveCount(2);
   await page.getByRole("button",{name:"Lịch sử khảo sát lần 1",exact:true}).click();
   await expect(page.getByRole("region",{name:"Lịch sử sửa"})).toContainText("Snapshot dữ liệu cũ.");
-  for(const width of [375,1440]) {
+  for(const width of [375,768,1440]) {
     await page.setViewportSize({width,height:900});
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
     await page.screenshot({path:`../data/study-flow-tests/admin-${width}.png`,fullPage:true});
@@ -774,7 +786,7 @@ test("reports pin cutoff, show current PDFs and stay usable after deletion; trac
   await expect(page.getByText("Không có tài liệu hiện còn liên kết.",{exact:true})).toBeVisible();
   const after=await call(page,"GET",`/sessions/${sid}/report`);
   expect(after.as_of).toBe(endReport.as_of);expect(after.summary).toEqual(endReport.summary);
-  for(const width of [375,1440]) {
+  for(const width of [375,768,1440]) {
     await page.setViewportSize({width,height:900});
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
     await page.screenshot({path:`../data/study-flow-tests/reports-${width}.png`,fullPage:true});
@@ -831,4 +843,58 @@ test("reports discard abandoned responses and require refresh after timeline con
   await page.unroute(`**/sessions/${ids[1]}/events?**`);
   await page.getByRole("button",{name:"Cập nhật báo cáo",exact:true}).click();
   await expect(page.getByRole("heading",{name:"Report second",exact:true})).toBeVisible();
+});
+
+
+test("multi-page PDF selection retries only selection and records native viewer limits",async({page,context})=>{
+  await login(page);const sid=await ordinary(page,"Text PDF acceptance");
+  const sent=[];page.on("request",r=>{if(["POST","PUT"].includes(r.method()))sent.push({method:r.method(),url:new URL(r.url()).pathname});});
+  const textPdf=path.join(path.dirname(fixture()),"fixture-text.pdf");
+  for(const file of [textPdf,path.join(path.dirname(fixture()),"fixture-2.pdf")]) {
+    await page.getByLabel("Chọn PDF mới",{exact:true}).setInputFiles(file);
+    await page.getByRole("button",{name:"Tải lên và gắn",exact:true}).click();
+    await expect(page.getByText("Đã gắn tài liệu vào phiên. Chọn Đọc để mở.")).toBeVisible();await ready(page);
+  }
+  const docs=(await call(page,"GET","/documents")).items;
+  const textDoc=docs.find(d=>d.filename==="fixture-text.pdf");expect(textDoc.page_count).toBe(3);
+  const row=page.locator(".document-list li").filter({hasText:"fixture-text.pdf"});
+  const activePath=`/api/v1/sessions/${sid}/active-document/${textDoc.id}`;
+  await page.route("**"+activePath,r=>r.fulfill({status:503,json:{error:{message:"Selection fixture unavailable"}}}));
+  await row.getByRole("button",{name:"Đọc",exact:true}).click();
+  await expect(page.getByText("Selection fixture unavailable",{exact:true})).toBeVisible();
+  expect((await call(page,"GET",`/sessions/${sid}/documents`)).items).toHaveLength(2);
+  await page.unroute("**"+activePath);
+  await row.getByRole("button",{name:"Đọc",exact:true}).click();
+  await expect(page.locator("iframe")).toBeVisible();await ready(page);
+  expect(sent.filter(r=>r.method==="POST"&&r.url==="/api/v1/documents")).toHaveLength(2);
+  expect(sent.filter(r=>r.url.includes(`/sessions/${sid}/documents/`))).toHaveLength(2);
+  expect(sent.filter(r=>r.url===activePath)).toHaveLength(2);
+  const before=await call(page,"GET",`/sessions/${sid}`);
+  const nativeObservation=process.env.FOCUSSTUDY_NATIVE_OBSERVE === "1";
+  if(nativeObservation) await page.waitForTimeout(2500); // Native plug-in exposes no reliable app readiness event.
+  for(const width of [375,768,1440]) {
+    await page.setViewportSize({width,height:1000});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    await page.screenshot({path:`../data/study-flow-tests/native-text-${nativeObservation?"headed-":""}${width}.png`,fullPage:true});
+  }
+  const popupPromise=context.waitForEvent("page");
+  await page.getByRole("link",{name:"Mở PDF ở tab riêng",exact:true}).click();
+  const popup=await popupPromise;
+  await expect.poll(()=>popup.url()).toContain(`/documents/${textDoc.id}/file`);
+  if(nativeObservation) await popup.waitForTimeout(2500);
+  await popup.screenshot({path:`../data/study-flow-tests/native-text-${nativeObservation?"headed-":""}tab.png`});
+  if(nativeObservation) {
+    const controls=await popup.locator("input,button").evaluateAll(nodes=>nodes.map(n=>({tag:n.tagName,label:n.getAttribute("aria-label"),type:n.getAttribute("type")})));
+    fs.writeFileSync("../data/study-flow-tests/native-controls.json",JSON.stringify(controls));
+    // Toolbar probes were visually inconclusive (opaque native UI); no
+    // coordinate-dependent assertions or implied page/zoom acceptance here.
+  }
+  await popup.close();
+  const after=await call(page,"GET",`/sessions/${sid}`);
+  expect(after.status).toBe(before.status);expect(after.state_version).toBe(before.state_version);
+  // PDF-byte parsing, iframe presence and screenshots are transport evidence;
+  // they do NOT assert native toolbar/page/zoom/text-selection acceptance.
+  await page.getByRole("button",{name:"Bắt đầu học",exact:true}).click();await ready(page);
+  await page.getByRole("button",{name:"Kết thúc phiên",exact:true}).click();await ready(page);
+  await expect(page.getByRole("button",{name:"Gỡ khỏi phiên",exact:true}).first()).toBeDisabled();
 });

@@ -1,3 +1,11 @@
+# Cập nhật nghiệm thu — 24/11/2026
+
+Backend dùng FileResponse và Range đã thử byte; client vẫn blob/native. Viewer nâng cao và mobile PDF fitting chưa nghiệm thu đầy đủ.
+
+Nguồn trạng thái hiện tại: [Nghiệm thu tích hợp cuối](final-acceptance.md), gồm kết quả thực chạy, DB thật giữ nguyên, commit và giới hạn. Các mục bên dưới là **nhật ký bàn giao theo mốc lịch sử**; nhận định chưa có admin, read_bytes hoặc chưa commit chỉ áp dụng tại mốc tương ứng, không thay thế bảng nghiệm thu mới.
+
+---
+
 # A. Tổng quan và trạng thái bàn giao
 
 **Cập nhật tích hợp ngày 21/11/2026:** Trên nhánh Trang hiện tại, Auth/Sessions đã được triển khai; Sessions có `detach_document` và Evaluation có giao diện tạo phiên gắn một PDF. Reports đọc thời gian phiên từ Sessions và cắt sự kiện AI vượt cuối phiên tại mốc kết thúc trong timeline/CSV. Documents quản lý file và liên kết `document_id`; phép tính thời gian nằm ở Sessions/Reports. Các đoạn bên dưới mô tả trạng thái bàn giao Documents độc lập trước khi tích hợp, nên cần đọc cùng cập nhật này.

@@ -1,3 +1,11 @@
+# Cập nhật nghiệm thu — 24/11/2026
+
+Nền tích hợp và admin đã có; xem bảng kiểm chứng thay vì suy từ ghi chú stub ở các mốc cũ.
+
+Nguồn trạng thái hiện tại: [Nghiệm thu tích hợp cuối](final-acceptance.md), gồm kết quả thực chạy, DB thật giữ nguyên, commit và giới hạn. Các mục bên dưới là **nhật ký bàn giao theo mốc lịch sử**; nhận định chưa có admin, read_bytes hoặc chưa commit chỉ áp dụng tại mốc tương ứng, không thay thế bảng nghiệm thu mới.
+
+---
+
 # Luồng học chung — 24/11/2026
 
 Mốc nền đã kiểm tra: nhánh Trang, commit 738329d (đã tích hợp be1). Working tree triển khai frontend chưa commit. Backend/schema không thay đổi trong đợt này.

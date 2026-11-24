@@ -1,3 +1,11 @@
+# Cập nhật nghiệm thu — 24/11/2026
+
+V1/v2, consent/history, admin/SUS/CSV đã kiểm thử. Tracker vẫn tắt; nội dung demo không đồng nghĩa đã được duyệt thu chính thức.
+
+Nguồn trạng thái hiện tại: [Nghiệm thu tích hợp cuối](final-acceptance.md), gồm kết quả thực chạy, DB thật giữ nguyên, commit và giới hạn. Các mục bên dưới là **nhật ký bàn giao theo mốc lịch sử**; nhận định chưa có admin, read_bytes hoặc chưa commit chỉ áp dụng tại mốc tương ứng, không thay thế bảng nghiệm thu mới.
+
+---
+
 # Bàn giao Evaluation cho pilot
 
 Trang triển khai backend, migration, kiểm thử và tab **Buổi đánh giá** trên nhánh Trang. Các quy tắc và lời văn dưới đây là đề xuất cho pilot. Nhóm cần duyệt trước khi thu dữ liệu chính thức.

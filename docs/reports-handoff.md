@@ -1,3 +1,11 @@
+# Cập nhật nghiệm thu — 24/11/2026
+
+Cutoff/as_of và tài liệu hiện còn liên kết đã kiểm thử; AI/Support giữ unavailable, tracker chưa bật.
+
+Nguồn trạng thái hiện tại: [Nghiệm thu tích hợp cuối](final-acceptance.md), gồm kết quả thực chạy, DB thật giữ nguyên, commit và giới hạn. Các mục bên dưới là **nhật ký bàn giao theo mốc lịch sử**; nhận định chưa có admin, read_bytes hoặc chưa commit chỉ áp dụng tại mốc tương ứng, không thay thế bảng nghiệm thu mới.
+
+---
+
 # Reports và giao diện báo cáo
 
 ## Kết quả và phạm vi

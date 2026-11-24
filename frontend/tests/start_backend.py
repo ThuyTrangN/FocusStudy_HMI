@@ -13,6 +13,8 @@ command.upgrade(Config('backend/alembic.ini'),'head')
 from pypdf import PdfWriter
 for i in (1,2):
     w=PdfWriter();w.add_blank_page(width=300+i,height=400);w.write(out/f'fixture-{i}.pdf')
+from pdf_fixture import write_text_pdf
+write_text_pdf(out/'fixture-text.pdf')
 print('Isolated browser data: '+str(out),flush=True)
 import uvicorn
 uvicorn.run('backend.app.main:app',host='127.0.0.1',port=8001)

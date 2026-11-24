@@ -1,3 +1,11 @@
+# Cập nhật nghiệm thu — 24/11/2026
+
+Luồng cùng phiên A/B → PDF → khảo sát → SUS → admin/Reports đã chạy trên fixture; giới hạn native viewer còn mở.
+
+Nguồn trạng thái hiện tại: [Nghiệm thu tích hợp cuối](final-acceptance.md), gồm kết quả thực chạy, DB thật giữ nguyên, commit và giới hạn. Các mục bên dưới là **nhật ký bàn giao theo mốc lịch sử**; nhận định chưa có admin, read_bytes hoặc chưa commit chỉ áp dụng tại mốc tương ứng, không thay thế bảng nghiệm thu mới.
+
+---
+
 # Bàn giao luồng học chung — 24/11/2026
 
 ## Phạm vi và nền
