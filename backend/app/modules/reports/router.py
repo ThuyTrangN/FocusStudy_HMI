@@ -3,10 +3,10 @@ from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.orm import Session
 from ...core.database import get_db
 from ...core.dependencies import require_identity
-from ...core.contracts import Page
+from ...core.contracts import UTC
 from ...core.errors import STUB_RESPONSES
 from ..auth.models import UserModel
-from .schemas import Report, TimelineItem
+from .schemas import Report, TimelinePage
 from .sources import get_sources
 from . import service
 
@@ -21,10 +21,12 @@ def report(sid: UUID, response: Response, user: UserModel = Depends(require_iden
 @router.get("/sessions/{sid}/events")
 def events(sid: UUID, response: Response, cursor: str | None = Query(None, max_length=2048),
            limit: int = Query(20, ge=1, le=100), type: str | None = None,
+           as_of: UTC | None = None, expected_state_version: int | None = Query(None, ge=0),
            user: UserModel = Depends(require_identity), db: Session = Depends(get_db),
-           sources=Depends(get_sources)) -> Page[TimelineItem]:
+           sources=Depends(get_sources)) -> TimelinePage:
     response.headers["Cache-Control"] = "private, no-store"
-    return service.events(sid, cursor, limit, type, user_id=user.id, db=db, sources=sources)
+    return service.events(sid, cursor, limit, type, user_id=user.id, db=db, sources=sources,
+                          as_of=as_of, expected_state_version=expected_state_version)
 
 @router.get("/sessions/{sid}/export.csv", response_class=Response,
             responses={200: {"content": {"text/csv": {}}}})

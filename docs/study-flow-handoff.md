@@ -56,3 +56,10 @@ Maintenance đã có CLI riêng; xem documents-maintenance.md. Nó không chạy
 Luồng StudyPanel → Evaluation vẫn dùng đúng session/evaluation và backend pair_complete. Chỉ phần form thay đổi: bản đã lưu mở theo version thực, mới dùng v2 đề xuất; v1 chỉ nâng khi bấm nút. Bốn câu cũ/mười SUS giữ nguyên. Không áp khảo sát cho phiên thường.
 EvaluationPanel nhận catalogue authenticated từ backend, consent chủ động có version/thời điểm server. Legacy không backfill và hiển thị đúng thông tin thiếu. useApiScope bổ sung tùy chọn raw Response để đọc ETag, vẫn dùng api.js cookie/CSRF/AbortSignal chung. Reopen form GET bản DB; save If-Match chống ghi đè, no-op/retry không tạo revision thừa. Khi đổi buổi, form cũ bị bỏ; request muộn không thay bản buổi mới. Không tự thu interaction/camera.
 History hiện chỉ có API admin được require_admin bảo vệ, chưa có dashboard. Xem evaluation-versioning.md về migration evaluation_003, snapshot legacy, phạm vi cascade và đề xuất câu hỏi chưa được nhóm duyệt. Kết quả: 107 backend / 7 unit / 11 browser pass và build pass; mobile/desktop/focus đã kiểm chứng, dữ liệu thật không bị task này ghi.
+
+
+## 24/11/2026 — Reports cùng cutoff; tracker chưa bật
+
+StudyPanel → Reports vẫn cùng session_id. ReportsPanel lấy report trước, truyền as_of/state_version sang events; pages sau giữ cursor cutoff,409 yêu cầu tải lại. Đổi phiên hủy request/bỏ response cũ. Thêm mục “Tài liệu hiện còn liên kết” theo DB tại truy vấn, không phải lịch sử đọc. CSV final có cùng ended_at, nhưng danh sách PDF có thể đổi khi tải sau. Availability nguồn chưa tích hợp không giả0; dưới1giây hiển thị rõ.
+
+StudyPanel thêm visibilitychange: khi tab visible đồng bộ snapshot theo cơ chế hiện có, không tự đổi lifecycle. useInteractionTracking chỉ trạng thái tắt, không lắng nghe thao tác/batch hay lưu dữ liệu; thông báo giới hạn iframe/tab riêng. Cả Evaluation legacy/versioned và phiên thường không thu tự động; điều kiện chờ trong interaction-tracking-scope.md. Không thay điều khiển phiên/khảo sát. Tests dùng fixture riêng, toàn15 browser pass +1 ca Reports bổ sung pass; không thu người dùng thật.

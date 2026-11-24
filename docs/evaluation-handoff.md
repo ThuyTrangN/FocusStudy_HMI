@@ -100,3 +100,8 @@ Admin router/service/query riêng, dùng chung progress thuần với owner; his
 
 ### UI admin đã hoàn thiện trong phạm vi đọc
 Có danh sách/chi tiết, filter, thống kê SUS, CSV, consent và history. Dữ liệu nhạy cảm được xóa khỏi UI khi nhận401/403; poll15s/focus không thay history đang đọc. 138 backend, 7 unit frontend, 13 browser toàn suite và build pass; xem admin-evaluation-handoff.md cho giới hạn/fixture/revert. Các ghi chú “chưa có UI admin” ở mốc cũ phía trên được thay thế bởi mốc này. Không có sửa/xóa khảo sát hoặc admin PDF.
+
+
+## 24/11/2026 — Điểm nối interaction còn tắt
+
+Đã đối chiếu POST /sessions/{sid}/interactions: Auth/owner/Evaluation, CSRF, Batch UUID/items/type/at/count và reserve_event idempotency hiện có. Backend không đổi; regression toàn bộ gồm test lô trùng/cùngID-khácbody/giới hạn/thời điểm. Chưa có eligibility tracking theo consent_version/thu hồi consent/giao active intervals. Không dùng consent=true hoặc participation-demo-v1 để tự bật đo mới. UI StudyPanel hiển thị chưa bật, hook không tạo listener/POST. Nhóm cần chốt định nghĩa đo và consent trước bước triển khai collector/transport. Không sửa nội dung v1 đã ghi nhận hoặc protocol; không tự dựng re-consent. Xem [interaction-tracking-scope.md](interaction-tracking-scope.md) để phân biệt hiện trạng với batching/retry đề xuất. Reports giữ self-report, rating prompt và SUS tách biệt.

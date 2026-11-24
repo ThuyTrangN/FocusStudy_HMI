@@ -1,5 +1,6 @@
 export function duration(ms) {
   if (ms == null) return "Chưa có dữ liệu";
+  if (ms > 0 && ms < 1000) return "dưới 1 giây";
   const seconds = Math.floor(ms / 1000);
   if (seconds < 60) return `${seconds} giây`;
   return `${Math.floor(seconds / 60)} phút${seconds % 60 ? ` ${seconds % 60} giây` : ""}`;

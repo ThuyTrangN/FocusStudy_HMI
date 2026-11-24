@@ -736,3 +736,99 @@ test("admin abandons slow detail, filters safely, retries errors and clears on 4
   await expect(page.locator(".admin-evaluation")).toHaveCount(0);
   await expect(page.getByRole("button",{name:"Đăng nhập",exact:true})).toBeVisible();
 });
+
+
+test("reports pin cutoff, show current PDFs and stay usable after deletion; tracking stays off",async({page})=>{
+  const interactions=[];
+  page.on("request",r=>{if(r.url().endsWith("/interactions")) interactions.push(r);});
+  await login(page);
+  const sid=await ordinary(page,"Reports fixture");
+  await page.getByLabel("Chọn PDF mới",{exact:true}).setInputFiles(fixture());
+  await page.getByRole("button",{name:"Tải lên và gắn",exact:true}).click();
+  await expect(page.getByText("Đã gắn tài liệu vào phiên. Chọn Đọc để mở.")).toBeVisible();
+  await page.getByRole("button",{name:"Đọc",exact:true}).click();
+  await page.getByRole("button",{name:"Bắt đầu học",exact:true}).click();await ready(page);
+  await expect(page.getByLabel("Trạng thái thu tương tác")).toContainText("Không thu tương tác tự động");
+  await page.mouse.wheel(0,200);await page.keyboard.press("Tab");
+  const reportResponse=page.waitForResponse(r=>r.url().endsWith(`/sessions/${sid}/report`));
+  const eventsRequest=page.waitForRequest(r=>r.url().includes(`/sessions/${sid}/events?`));
+  await page.getByRole("button",{name:"Xem báo cáo phiên",exact:true}).click();
+  const report=await (await reportResponse).json();const requestUrl=new URL((await eventsRequest).url());
+  expect(requestUrl.searchParams.get("as_of")).toBe(report.as_of);
+  expect(Number(requestUrl.searchParams.get("expected_state_version"))).toBe(report.state_version);
+  await expect(page.getByRole("heading",{name:"Tài liệu hiện còn liên kết",exact:true})).toBeVisible();
+  await expect(page.locator(".reports").getByText("fixture-1.pdf",{exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Tải CSV",exact:true})).toBeDisabled();
+  await page.getByRole("button",{name:"Không gian học",exact:true}).click();await ready(page);
+  for(const action of ["Tạm dừng","Tiếp tục học","Nghỉ giải lao","Tiếp tục học","Kết thúc phiên"]) {
+    await page.getByRole("button",{name:action,exact:true}).click();await ready(page);
+  }
+  await page.getByRole("button",{name:"Xem báo cáo phiên",exact:true}).click();
+  await expect(page.getByRole("button",{name:"Tải CSV",exact:true})).toBeEnabled();
+  const download=page.waitForEvent("download");await page.getByRole("button",{name:"Tải CSV",exact:true}).click();
+  const csv=fs.readFileSync(await (await download).path(),"utf8");
+  expect(csv).toContain("currently_linked");expect(csv).toContain("fixture-1.pdf");expect(csv).toContain("not_integrated");
+  const endReport=await call(page,"GET",`/sessions/${sid}/report`);
+  await call(page,"DELETE","/documents/"+endReport.linked_documents[0].document_id);
+  await page.getByRole("button",{name:"Cập nhật báo cáo",exact:true}).click();
+  await expect(page.getByText("Không có tài liệu hiện còn liên kết.",{exact:true})).toBeVisible();
+  const after=await call(page,"GET",`/sessions/${sid}/report`);
+  expect(after.as_of).toBe(endReport.as_of);expect(after.summary).toEqual(endReport.summary);
+  for(const width of [375,1440]) {
+    await page.setViewportSize({width,height:900});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    await page.screenshot({path:`../data/study-flow-tests/reports-${width}.png`,fullPage:true});
+  }
+  await page.getByRole("button",{name:"Cập nhật báo cáo",exact:true}).focus();await page.keyboard.press("Enter");
+  await expect(page.getByText("Không có tài liệu hiện còn liên kết.",{exact:true})).toBeVisible();
+  expect(interactions).toHaveLength(0);
+});
+
+test("evaluation tracker remains off across consent, visibility, navigation and logout",async({page})=>{
+  const interactions=[];page.on("request",r=>{if(r.url().endsWith("/interactions"))interactions.push(r);});
+  await login(page);
+  for(const versioned of [false,true]) {
+    const evaluation=await call(page,"POST","/evaluations",{participant_code:"TRACK_OFF",order:"A_FIRST",document_codes:["D1","D2"],consent:true,...(versioned?{consent_version:"participation-demo-v1"}:{})});
+    const s=await call(page,"POST","/sessions",{evaluation_id:evaluation.id,condition:"A",goal:"Tracking disabled",planned_duration_ms:60000,activity_mode:"reading"});
+    await page.evaluate(id=>sessionStorage.setItem("focusstudy:session",id),s.id);await page.reload();await ready(page);
+    await expect(page.getByLabel("Trạng thái thu tương tác")).toContainText("Chưa bật thu tương tác");
+    await page.getByRole("button",{name:"Bắt đầu học",exact:true}).click();await ready(page);
+    await page.getByRole("button",{name:"Cập nhật phiên",exact:true}).focus();await page.keyboard.press("Enter");await ready(page);
+    await page.evaluate(()=>document.dispatchEvent(new Event("visibilitychange")));await ready(page);
+    await page.mouse.wheel(0,250);
+    await page.getByRole("button",{name:"Buổi đánh giá",exact:true}).click();
+    await page.getByRole("button",{name:"Không gian học",exact:true}).click();await ready(page);
+    await page.getByRole("button",{name:"Hủy phiên",exact:true}).click();await ready(page);
+    await expect(page.getByLabel("Trạng thái thu tương tác")).toContainText("Chưa bật thu tương tác");
+  }
+  await page.getByRole("button",{name:"Đăng xuất",exact:true}).click();
+  await page.getByLabel("Email",{exact:true}).fill("not-tracked@example.test");
+  await page.getByLabel("Mật khẩu",{exact:true}).fill("never-collect-this");
+  expect(interactions).toHaveLength(0);
+});
+
+
+test("reports discard abandoned responses and require refresh after timeline conflict",async({page})=>{
+  await login(page);
+  const ids=[];
+  for(const goal of ["Report first","Report second"]) {
+    let s=await call(page,"POST","/sessions",{goal,condition:"A",planned_duration_ms:1000,activity_mode:"reading"});
+    for(const action of ["start","finish"]) s=await call(page,"POST",`/sessions/${s.id}/${action}`,{event_id:crypto.randomUUID(),expected_state_version:s.state_version,client_at:new Date().toISOString()});
+    ids.push(s.id);
+  }
+  await page.getByRole("button",{name:"Báo cáo",exact:true}).click();
+  await expect(page.getByRole("option",{name:/Report second/})).toHaveCount(1);
+  let release,started;const gate=new Promise(r=>release=r),pending=new Promise(r=>started=r);
+  await page.route(`**/sessions/${ids[0]}/report`,async route=>{const response=await route.fetch();started();await gate;await route.fulfill({response}).catch(()=>{});});
+  await page.getByLabel("Chọn phiên học",{exact:true}).selectOption(ids[0]);await pending;
+  await page.getByLabel("Chọn phiên học",{exact:true}).selectOption(ids[1]);
+  await expect(page.getByRole("heading",{name:"Report second",exact:true})).toBeVisible();release();
+  await expect(page.getByRole("heading",{name:"Report first",exact:true})).toHaveCount(0);
+  await page.route(`**/sessions/${ids[1]}/events?**`,route=>route.fulfill({status:409,json:{error:{message:"Phiên đã thay đổi. Hãy cập nhật báo cáo từ đầu."}}}));
+  await page.getByRole("button",{name:"Cập nhật báo cáo",exact:true}).click();
+  await expect(page.getByRole("alert")).toContainText("Phiên đã thay đổi");
+  await expect(page.locator(".report-timeline")).toHaveCount(0);
+  await page.unroute(`**/sessions/${ids[1]}/events?**`);
+  await page.getByRole("button",{name:"Cập nhật báo cáo",exact:true}).click();
+  await expect(page.getByRole("heading",{name:"Report second",exact:true})).toBeVisible();
+});

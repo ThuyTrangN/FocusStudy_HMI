@@ -11,11 +11,11 @@ import {
 const date = (value) => new Date(value).toLocaleString("vi-VN");
 
 export default function ReportsPanel({ initialSessionId = "" }) {
-  const controller = useRef(null);
-  function get(url) {
+  const controller = useRef(null), detailController = useRef(null);
+  function get(url, signal = controller.current?.signal) {
     return apiRequest(url, {
       responseType: "response",
-      signal: controller.current?.signal,
+      signal,
     });
   }
   const [sessions, setSessions] = useState([]),
@@ -61,6 +61,9 @@ export default function ReportsPanel({ initialSessionId = "" }) {
   }
   async function open(id) {
     const token = ++request.current;
+    detailController.current?.abort();
+    const current = new AbortController();
+    detailController.current = current;
     setSid(id);
     setReport(null);
     setEvents([]);
@@ -71,16 +74,19 @@ export default function ReportsPanel({ initialSessionId = "" }) {
     setBusy(Boolean(id));
     if (!id) return;
     try {
-      const [r, timeline] = await Promise.all([
-        get(`/api/v1/sessions/${id}/report`).then((x) => x.json()),
-        get(`/api/v1/sessions/${id}/events`).then((x) => x.json()),
-      ]);
+      const r = await (await get(`/api/v1/sessions/${id}/report`, current.signal)).json();
+      if (token !== request.current) return;
+      const params = new URLSearchParams({as_of:r.as_of, expected_state_version:r.state_version});
+      const timeline = await (await get(`/api/v1/sessions/${id}/events?${params}`, current.signal)).json();
       if (token !== request.current) return;
       setReport(r);
       setEvents(timeline.items);
       setCursor(timeline.next_cursor);
     } catch (e) {
-      if (token === request.current) setError(e.message);
+      if (token === request.current && e.name !== "AbortError") {
+        setError(e.message);
+        if ([401,403,404,409].includes(e.status)) {setReport(null);setEvents([]);setCursor(null);}
+      }
     } finally {
       if (token === request.current) setBusy(false);
     }
@@ -93,6 +99,7 @@ export default function ReportsPanel({ initialSessionId = "" }) {
       const page = await (
         await get(
           `/api/v1/sessions/${sid}/events?cursor=${encodeURIComponent(cursor)}`,
+          detailController.current?.signal,
         )
       ).json();
       if (token !== request.current) return;
@@ -102,7 +109,10 @@ export default function ReportsPanel({ initialSessionId = "" }) {
       ]);
       setCursor(page.next_cursor);
     } catch (e) {
-      if (token === request.current) setError(e.message);
+      if (token === request.current && e.name !== "AbortError") {
+        setError(e.message);
+        if ([401,403,404,409].includes(e.status)) {setReport(null);setEvents([]);setCursor(null);}
+      }
     } finally {
       if (token === request.current) setEventBusy(false);
     }
@@ -112,7 +122,7 @@ export default function ReportsPanel({ initialSessionId = "" }) {
     setDownloadBusy(true);
     setError("");
     try {
-      const response = await get(`/api/v1/sessions/${sid}/export.csv`);
+      const response = await get(`/api/v1/sessions/${sid}/export.csv`, detailController.current?.signal);
       const blob = await response.blob();
       if (token !== request.current) return;
       const url = URL.createObjectURL(blob),
@@ -122,7 +132,10 @@ export default function ReportsPanel({ initialSessionId = "" }) {
       anchor.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (e) {
-      if (token === request.current) setError(e.message);
+      if (token === request.current && e.name !== "AbortError") {
+        setError(e.message);
+        if ([401,403,404,409].includes(e.status)) {setReport(null);setEvents([]);setCursor(null);}
+      }
     } finally {
       if (token === request.current) setDownloadBusy(false);
     }
@@ -133,6 +146,7 @@ export default function ReportsPanel({ initialSessionId = "" }) {
     if (initialSessionId) open(initialSessionId);
     return () => {
       controller.current.abort();
+      detailController.current?.abort();
       request.current++;
       listRequest.current++;
     };
@@ -256,6 +270,10 @@ export default function ReportsPanel({ initialSessionId = "" }) {
               </ul>
             </>
           )}
+          <h3>Tài liệu hiện còn liên kết</h3>
+          <p className="report-note">Danh sách tại lúc truy vấn, không phải toàn bộ PDF từng đọc hay thời lượng đọc từng PDF. Tải CSV sau có thể thấy danh sách khác.</p>
+          {report.linked_documents?.length ? <ul>{report.linked_documents.map(d =>
+            <li key={d.document_id}>{d.filename}</li>)}</ul> : <p>Không có tài liệu hiện còn liên kết.</p>}
           <h3>Diễn biến phiên</h3>
           {events.length ? (
             <ol className="report-timeline">
@@ -267,6 +285,7 @@ export default function ReportsPanel({ initialSessionId = "" }) {
                       ? "Thay đổi trạng thái phiên"
                       : "Dấu hiệu quan sát")}
                   {e.end && e.end !== e.start ? ` (đến ${date(e.end)})` : ""}
+                  {e.source_end_open ? " · Sự kiện nguồn còn mở; hiển thị đến mốc báo cáo" : ""}
                 </li>
               ))}
             </ol>

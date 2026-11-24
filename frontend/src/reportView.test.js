@@ -37,3 +37,10 @@ test("ready and provisional", () => {
   assert.equal(duration(120000), "2 phút");
   assert.equal(duration(null), "Chưa có dữ liệu");
 });
+
+test("subsecond duration is not reported as a measured zero or missing source", () => {
+  assert.equal(duration(0), "0 giây");
+  assert.equal(duration(1), "dưới 1 giây");
+  assert.equal(duration(999), "dưới 1 giây");
+  assert.equal(duration(null), "Chưa có dữ liệu");
+});

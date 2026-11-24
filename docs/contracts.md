@@ -62,3 +62,8 @@ GET /admin/sessions/{sid}/survey/history và /admin/evaluations/{eid}/survey/his
 
 ## 24/11/2026 — Admin Evaluation/SUS đã triển khai
 GET admin list/detail/summary/CSV và history đều require_admin. Filter, cursor, read snapshot/cap, response, SUS và CSV được chốt trong [admin-evaluation-handoff.md](admin-evaluation-handoff.md). Owner/PDF contracts giữ nguyên. Không có API ghi/cấp role mới.
+
+
+## 24/11/2026 — Reports cutoff và PDF hiện liên kết
+
+GET report thêm state_version, linked_documents[{document_id,filename,linked_at}], documents_scope=currently_linked, documents_queried_at. GET events nhận as_of UTC và expected_state_version tùy chọn, response thêm as_of/state_version; cursor mới khóa cutoff/version/sid/type/start/id. Cursor cũ/sai422; version đổi409. Timeline thêm source_end_open để phân biệt nguồn mở được chiếu tới cutoff. CSV vẫn final-only, availability/null và escaping giữ nguyên; trường tài liệu không phải snapshot PDF tại ended_at. Chi tiết reports-handoff.md. Không thay interaction API hoặc consent; frontend tracker đang tắt, thiết kế chưa duyệt ở interaction-tracking-scope.md.

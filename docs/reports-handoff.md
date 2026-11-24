@@ -68,3 +68,26 @@ Test Reports dùng Auth thật, SQLite tạm, owner khác, 401, CSV tiếng Vi�
 
 ## Điều hướng chung 24/11/2026
 StudyPanel mở ReportsPanel bằng initialSessionId của cùng phiên. Remount sau chuyển tab đọc mới report/events; helper API chung xử lý 401, abort và bỏ response cũ. Không thay công thức hoặc nguồn AI. Xem study-flow-handoff.md.
+
+
+## 24/11/2026 — Cutoff cố định và tài liệu hiện còn liên kết
+
+Mốc này thay phần mô tả phân trang sống ở trên. Cursor cũ từng lưu as_of nhưng service không truyền vào load, khiến trang sau trôi cutoff. Đã sửa truyền cutoff thật cho provider và time_summary. Report thêm state_version. Events nhận as_of (datetime có timezone) và expected_state_version tùy chọn ở trang đầu, trả thêm as_of/state_version; các trang sau dùng cursor chứa cùng sid/type/as_of/version/start/id. ReportsPanel lấy report trước rồi gửi as_of/version sang events, không còn hai truy vấn tự chốt giờ độc lập. Đổi phiên abort request và bỏ response cũ. 409 xóa report/timeline và yêu cầu cập nhật lại; không ghép dữ liệu từ hai trạng thái. Cursor cũ thiếu version trả422, cần tải từ đầu.
+
+Phiên final vẫn dùng ended_at; báo cáo tạm dùng thời điểm server hoặc mốc được yêu cầu. Mốc tương lai/thiếu timezone bị từ chối422. Nếu state_version thay đổi (lệnh vòng đời/chọn tài liệu...), trả409 trước khi ghép trang; không cố dựng lại phiên quá khứ. Đây là cutoff cố định, không phải snapshot lịch sử bất biến của mọi producer. Provider phải trả dữ liệu đúng as_of; log đến muộn trước cursor cần tải lại, không có event-history snapshot lưu trên server.
+
+Mỗi lần load mở SQLite read transaction cho session/intervals/tài liệu/provider, không commit. Các request riêng vẫn là snapshot riêng. Validation intervals không thay: ngoài phiên, chồng nhau, đảo thời gian hoặc kết thúc sau cutoff trả409 REPORT_DATA_INVALID, không cắt âm thầm để che producer sai. Observation end vượt cutoff được cắt như trước; observation còn mở được chiếu end=cutoff và source_end_open=true, không sửa bản ghi nguồn. Start gốc trước start phiên được giữ để thể hiện bối cảnh; duration chỉ lấy union giao active trong phiên. Event tại đúng cutoff có duration0; event bắt đầu sau cutoff/ID trùng/end trước start vẫn409. Count là số record ID hợp lệ, không phải số khoảng sau union.
+
+CSV chỉ final (completed/cancelled), load một lần nên summary/timeline chung ended_at. Trường null vẫn ô trống, available-empty khác not_integrated; lỗi nguồn không chuyển thành0. Không thêm adapter AI/Support/calibration, rating hay focus score.
+
+Response additive: linked_documents[{document_id,filename,linked_at}], documents_scope=currently_linked, documents_queried_at (UTC lúc truy vấn). Query join session_documents/documents, kiểm tra owner phiên trước rồi owner tài liệu; không có storage_key/path/hash/PDF content. UI ghi “Tài liệu hiện còn liên kết”. CSV dài xuất các field mới qua safe helper chung, kể cả filename. Không suy thời lượng đọc, không có lịch sử PDF theo as_of. PDF gỡ/xóa không còn trong lần đọc tiếp; khảo sát và thời gian phiên vẫn đọc được. CSV tải sau có thể khác danh sách tài liệu dù ended_at không đổi. Không mở quyền PDF cho admin.
+
+File: reports/{service,schemas,repository,router}.py, ReportsPanel.jsx và tests/reports. Không sửa calculations/sources/export vì union/availability/sanitizer hiện có đúng phạm vi; bổ sung regression thay vì viết lại. Không thêm migration.
+
+
+### Kiểm thử mốc nối tiếp
+144 backend passed, trong đó16 Reports (6 ca mới). Regression bao gồm provider error/available-empty, cutoff vượt/mở/biên/prestart/chồng, phân trang giữ as_of, conflict version, future/naive timestamp, document detach/delete/owner/survey và CSV injection tên file. 1 warning deprecation AnyIO/Starlette. 9 frontend unit pass, build pass. Browser toàn15 pass +1 ca mới response cũ/409 pass riêng; đã kiểm tra CSV download và layout375/1440/focus. Bộ đếm không có POST ở phiên thường hoặc Evaluation consent legacy/versioned. Chưa kiểm thử active collector/transport vì chưa bật, xem interaction-tracking-scope.md.
+
+Giới hạn: các query vẫn dựng timeline trong RAM như nền cũ; chưa benchmark log rất lớn. PendingSources giữ nguyên, không có producer AI production. Danh sách PDF không có snapshot lịch sử. Không thay schema/migrate/DB/PDF thật hoặc push/deploy.
+
+Chốt kiểm tra: browser Reports sau sửa formatter pass1/1; unit9/9 và build pass. Đóng một commit nhất quán gồm Reports, trạng thái tracking tắt, test/docs. Hash xem bàn giao cuối hoặc git log. Hoàn tác code bằng git revert <hash-reports-tracking-off> trên working tree an toàn; không downgrade schema và không reset/clean.

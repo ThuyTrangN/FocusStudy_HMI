@@ -108,3 +108,17 @@ Nền 13dadae, đúng Trang tại D:/Trang/HMI và remote ThuyTrangN/FocusStudy_
 - DB/PDF thật giữ nguyên; không migration, cấp role thật, push/deploy. AGENTS.md giữ local không commit. Một commit tính năng đồng bộ API/UI/test/docs, hash bàn giao cuối; revert commit để hoàn tác code, không downgrade DB.
 
 Kiểm tra cuối: sau siết cursor sai kiểu, 31 test admin/SUS pass lại; sau chỉnh nhãn helpfulness null, 2 browser admin pass lại và build pass. Toàn regression trước đó 138 backend/13 browser pass. Hai server test 8001/8083 đã dừng sau runner.
+
+
+## 24/11/2026 — Reports và thu tương tác đúng phạm vi
+
+Nền f452812, D:/Trang/HMI, nhánh Trang, remote ThuyTrangN/FocusStudy_HMI. Trước sửa chỉ AGENTS.md untracked; giữ nguyên ngoài commit. Các bước admin/v1-v2/consent/history đã có trong code; PDF có liên kết hiện tại, chưa có lịch sử đọc.
+
+- Đã sửa lỗi cursor Reports có as_of nhưng không truyền vào load. Trang đầu report→events dùng chung cutoff/state_version; trang sau giữ mốc trong cursor. Phiên đổi trả409 và UI tải lại. Final/CSV dùng ended_at. Event end vượt cutoff giữ cắt đúng; nguồn còn mở chiếu end=cutoff với source_end_open. Validation producer sai và union/intersection giữ nguyên.
+- Reports/API/UI/CSV có PDF hiện còn liên kết, owner đúng, documents_queried_at riêng; không giả lịch sử/thời lượng từng PDF. Xóa PDF không mất thời gian/khảo sát. Availability/null/0 và CSV sanitizer giữ nguyên. Formatter dưới1giây phân biệt0 thật.
+- useInteractionTracking **tắt production**, không listener/buffer/request/storage; có trạng thái UI và giới hạn iframe. participation-demo-v1 là thông báo có điều kiện, chưa chốt phép đo/đường xác nhận lại-rút consent. Không sửa văn bản/version/protocol cũ. Chi tiết đã xác minh và thiết kế đề xuất (chưa bật) trong interaction-tracking-scope.md. Không tuyên bố batching/retry collector đã triển khai.
+- Kiểm thử: 144 backend pass (16 Reports, tăng6 ca), 1 warning dependency AnyIO/Starlette; 9 frontend unit pass; build pass. Browser Edge: toàn15 ca pass, sau bổ sung ca response Reports cũ/409 chạy riêng1 pass (16 ca khác nhau đã pass). Sau chỉnh formatter chạy lại browser Reports; kết quả bổ sung dưới. Đã xem ảnh375/1440, keyboard/focus, CSV download, list PDF sau xóa, tracker tắt cả legacy/versioned Evaluation và phiên thường. Lượt đầu test mới dùng sai label upload, sửa locator rồi chạy toàn15 pass; không đổi sản phẩm để né test.
+- Backend files: reports/{service,repository,schemas,router}.py, tests/reports/{test_reports,test_linked_documents}.py. Frontend: ReportsPanel.jsx, reportView.js/test, StudyPanel.jsx, useInteractionTracking.js/test, tests/study-flow.spec.js. Docs: reports-handoff, interaction-tracking-scope, evaluation-handoff, study-flow-handoff, contracts và file này.
+- Không có migration (head evaluation_003), không sửa DB/PDF thật, cấp role thật, thu người dùng thật, push/deploy. Dữ liệu/screenshot/log test ignored, không commit. Chưa test collector active/retry/bufferfull vì đang tắt; chưa nối AI/Support hay lịch sử PDF; provider đến muộn chưa có snapshot lịch sử bất biến. Không benchmark log rất lớn.
+
+Chốt kiểm tra: browser Reports sau sửa formatter pass1/1; unit9/9 và build pass. Đóng một commit nhất quán gồm Reports, trạng thái tracking tắt, test/docs. Hash xem bàn giao cuối hoặc git log. Hoàn tác code bằng git revert <hash-reports-tracking-off> trên working tree an toàn; không downgrade schema và không reset/clean.

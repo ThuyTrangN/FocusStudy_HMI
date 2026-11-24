@@ -11,6 +11,7 @@ import {
 } from "./sessionView";
 import DocumentsPanel from "./DocumentsPanel";
 import PdfViewer from "./PdfViewer";
+import { useInteractionTracking } from "./useInteractionTracking";
 export default function StudyPanel({
   sessionId,
   onOpen,
@@ -136,10 +137,13 @@ export default function StudyPanel({
       if (!lock.current && !pending) run(refresh);
     };
     const timer = setInterval(sync, 15000);
+    const visible = () => { if (!document.hidden) sync(); };
+    document.addEventListener("visibilitychange", visible);
     window.addEventListener("focus", sync);
     window.addEventListener("focusstudy:document-deleted", sync);
     return () => {
       clearInterval(timer);
+      document.removeEventListener("visibilitychange", visible);
       window.removeEventListener("focus", sync);
       window.removeEventListener("focusstudy:document-deleted", sync);
     };
@@ -210,6 +214,7 @@ export default function StudyPanel({
       }
     });
   }
+  const tracking = useInteractionTracking({ sessionId, snapshot });
   const terminal =
     snapshot && ["completed", "cancelled"].includes(snapshot.status);
   return (
@@ -374,6 +379,7 @@ export default function StudyPanel({
               tài liệu của phiên được giữ ở chế độ chỉ xem.
             </p>
           )}
+          <p className="muted" aria-label="Trạng thái thu tương tác">{tracking.message} Thao tác bên trong trình đọc PDF hoặc tab riêng không được trang này quan sát đầy đủ.</p>
           <div className="study-grid">
             <div>
               <section className="card">

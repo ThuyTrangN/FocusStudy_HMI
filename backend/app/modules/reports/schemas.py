@@ -1,15 +1,29 @@
 from uuid import UUID
 from typing import Literal
 from pydantic import NonNegativeInt, JsonValue, Field
-from ...core.contracts import Model, UTC
+from ...core.contracts import Model, UTC, Page
 from ..behavior.schemas import BehaviorEvent
 
 class TimelineItem(BehaviorEvent):
+    source_end_open: bool = False
     category: Literal["observation", "system"] = "observation"
     calibration_versions: dict[str, int | None] | None = None
 
+class LinkedDocument(Model):
+    document_id: UUID
+    filename: str
+    linked_at: UTC
+
+class TimelinePage(Page[TimelineItem]):
+    as_of: UTC
+    state_version: NonNegativeInt
+
 class Report(Model):
     session_id: UUID
+    state_version: NonNegativeInt = 0
+    linked_documents: list[LinkedDocument] = Field(default_factory=list)
+    documents_scope: Literal["currently_linked"] = "currently_linked"
+    documents_queried_at: UTC | None = None
     goal: str
     status: str
     as_of: UTC

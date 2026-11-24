@@ -1,20 +1,25 @@
 from collections import Counter
+from builtins import type as type_builtin
 from datetime import datetime, timezone
 import base64
 import json
 from uuid import UUID, uuid5, NAMESPACE_URL
-from ...core.contracts import Page
 from ...core.errors import AppError, ConflictError
 from .repository import Repository
-from .schemas import Report, TimelineItem
+from .schemas import Report, TimelineItem, TimelinePage
 from .sources import PendingSources
 from .calculations import utc, time_summary, bounded, intersect, duration, ratio, invalid
 
 
-def load(sid, user_id, db, sources=None, now=None):
+def load(sid, user_id, db, sources=None, now=None, expected_state_version=None):
     repo = Repository(db)
     session = repo.owned(sid, user_id)
-    now = utc(now or datetime.now(timezone.utc))
+    queried_at = datetime.now(timezone.utc)
+    if expected_state_version is not None and session.state_version != expected_state_version:
+        raise ConflictError("Phiên đã thay đổi. Hãy cập nhật báo cáo từ đầu.")
+    now = utc(now or queried_at)
+    if now > queried_at:
+        raise AppError("INVALID_AS_OF", "Mốc báo cáo không được ở tương lai.", 422)
     stored_intervals = repo.intervals(sid)
     summary, intervals, cutoff, start = time_summary(session, stored_intervals, now)
     data = (sources or PendingSources()).load(db, UUID(str(sid)), cutoff)
@@ -60,7 +65,7 @@ def load(sid, user_id, db, sources=None, now=None):
             if event.id in seen or event.start > cutoff or (event.end and event.end < event.start):
                 invalid()
             seen.add(event.id)
-            visible_event = event.model_copy(update={"end": min(event.end, cutoff)}) if event.end else event
+            visible_event = event.model_copy(update={"end": min(event.end or cutoff, cutoff), "source_end_open": event.end is None})
             timeline.append(visible_event)
             if event.category == "observation":
                 by_type.setdefault(event.type, []).append(visible_event)
@@ -95,6 +100,9 @@ def load(sid, user_id, db, sources=None, now=None):
         rating_stats = {"rated": len(rated), "helpful": helpful, "helpful_ratio": ratio(helpful, len(rated))}
         response_rate = ratio(prompt_stats["answered"], prompt_stats["shown"])
     result = Report(session_id=sid, goal=session.goal, status=session.status, as_of=cutoff,
+        state_version=session.state_version, documents_queried_at=queried_at,
+        linked_documents=[dict(document_id=did, filename=name, linked_at=utc(linked_at))
+                          for did, name, linked_at in repo.documents(sid, user_id)],
         is_final=session.status in ("completed", "cancelled"), summary=summary, quality=quality,
         event_totals=totals, prompt_stats=prompt_stats, feedback_counts=feedback_counts,
         rating_stats=rating_stats, availability=availability, response_rate=response_rate,
@@ -106,24 +114,29 @@ def report(sid, *, user_id, db, sources=None, now=None):
     return load(sid, user_id, db, sources, now)[0]
 
 
-def events(sid, cursor=None, limit=20, type=None, *, user_id, db, sources=None):
+def events(sid, cursor=None, limit=20, type=None, *, user_id, db, sources=None, as_of=None, expected_state_version=None):
     if not 1 <= limit <= 100:
         raise AppError("INVALID_CURSOR", "Phân trang không hợp lệ.", 422)
     marker = None
-    as_of = None
     if cursor:
         try:
             payload = json.loads(base64.urlsafe_b64decode(cursor.encode()))
             if payload["sid"] != str(sid) or payload["type"] != type:
                 raise ValueError()
-            as_of = datetime.fromisoformat(payload["as_of"])
+            token_as_of = datetime.fromisoformat(payload["as_of"])
+            version = payload["state_version"]
+            if type_builtin(version) is not int or version < 0 or not isinstance(payload["id"], str):
+                raise ValueError()
+            if (as_of is not None and as_of != token_as_of) or (expected_state_version is not None and expected_state_version != version):
+                raise ValueError()
+            as_of, expected_state_version = token_as_of, version
             stamp = datetime.fromisoformat(payload["at"])
             if as_of.tzinfo is None or stamp.tzinfo is None or as_of > datetime.now(timezone.utc):
                 raise ValueError()
             marker = (stamp, str(UUID(payload["id"])))
         except (ValueError, KeyError, TypeError, UnicodeError):
             raise AppError("INVALID_CURSOR", "Mã phân trang không hợp lệ.", 422)
-    result, rows = load(sid, user_id, db, sources)
+    result, rows = load(sid, user_id, db, sources, now=as_of, expected_state_version=expected_state_version)
     rows = [r for r in rows if (type is None or r.type == type) and
             (marker is None or (r.start, str(r.id)) > marker)]
     page = rows[:limit]
@@ -131,8 +144,8 @@ def events(sid, cursor=None, limit=20, type=None, *, user_id, db, sources=None):
     if len(rows) > limit:
         last = page[-1]
         next_cursor = base64.urlsafe_b64encode(json.dumps(dict(sid=str(sid), type=type,
-            as_of=result.as_of.isoformat(), at=last.start.isoformat(), id=str(last.id))).encode()).decode()
-    return Page[TimelineItem](items=page, next_cursor=next_cursor)
+            as_of=result.as_of.isoformat(), state_version=result.state_version, at=last.start.isoformat(), id=str(last.id))).encode()).decode()
+    return TimelinePage(items=page, next_cursor=next_cursor, as_of=result.as_of, state_version=result.state_version)
 
 
 def export_csv(sid, *, user_id, db, sources=None):
