@@ -71,3 +71,11 @@ Hợp đồng mới ở contracts.md và database-design.md là đề xuất tri
 - Xóa: usage sampled + confirm, detach transaction hiện có, không overwrite .deleting, compensation kiểm tra outcome commit; UI nhận deletion_committed và refresh viewer theo snapshot. Không thay schema hay API Evaluation/admin.
 - Regression toàn backend hiện chạy 79 pass (gồm 7 test maintenance đang hoàn thiện), 1 warning deprecation AnyIO/Starlette; frontend unit 7 pass; browser toàn bộ 8 pass. Các test lỗi file/DB dùng injection, không thử phá kho thật. Kết quả chốt maintenance ghi bổ sung bên dưới.
 - Không sửa DB/PDF thật, migrate, dừng dịch vụ thật, push hoặc deploy. DB thật đang được dùng; không khẳng định hash/schema hiện tại giống backup cũ.
+
+
+### Chốt bước kho PDF
+- Maintenance local đã hoàn thiện; tài liệu documents-maintenance.md ghi rõ offline operator confirmation + kiểm tra PID, không tự phát hiện mọi worker, không dùng lock giả. Report mặc định; restore hash/size; quarantine không xóa vĩnh viễn; phát hiện missing/conflict/invalid/old part.
+- Toàn backend: **82 pass** (báo cáo data/study-flow-tests/pdf-storage-backend.xml). Sau sửa header 416 và thêm Windows live-reader test: **37 test Documents/maintenance pass**, không skip. Không chạy lại toàn bộ 83 ca sau chỉnh sửa nhỏ cuối; phần còn lại đã pass trong lượt 82.
+- Frontend: **7 unit pass**, **8 browser pass** toàn suite; sau thêm 403/409 chạy lại **2 browser pass**, sau chuẩn hóa 416 chạy lại **1 browser pass**. Build frontend pass. Browser dùng Edge headless, DB/PDF riêng, kiểm tra viewer mount/unmount và request bytes; không khẳng định nội dung render native PDF pixel-perfect trên mọi browser.
+- Backend GET có chứng cứ read size <=64 KiB, không đo/khẳng định số MB RAM tiết kiệm; browser blob vẫn full file. Windows reader/delete được kiểm tra thật; lỗi commit/rename/restore/unlink khác dùng injection. POSIX helper có thiết kế nhưng chưa chạy OS POSIX; crash mất điện thực chưa thử.
+- Commit nền 89d8787; streaming 334e133; xóa 274a774; maintenance/edge cases ở commit kế tiếp. Không commit dữ liệu, cấu hình cá nhân hoặc AGENTS.md; không push/deploy.

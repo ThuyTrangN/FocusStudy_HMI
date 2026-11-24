@@ -48,3 +48,5 @@ DB thật còn evaluation_001; muốn chạy app mới với dữ liệu thật 
 ## Nối tiếp PDF/xóa — 24/11/2026
 Đường backend PDF đã chuyển sang FileResponse 64 KiB và kiểm chứng Range; viewer vẫn blob toàn bộ ở client. Thư viện xác nhận số phiên tại thời điểm GET usage và xử lý deletion_committed riêng. Trang học refresh focus/15s/nút cập nhật, unmount viewer khi PDF bị xóa; không có thông báo realtime giữa tab. Xem documents-handoff.md về transaction, phục hồi và giới hạn đồng thời.
 Ghi chú dữ liệu: thông tin revision evaluation_001 ở bàn giao trước là kết quả thời điểm trước, không phải xác nhận schema hiện tại. Đợt này DB thật đang được sử dụng và kho đã có PDF; không migrate, không chạy maintenance trên kho thật.
+
+Maintenance đã có CLI riêng; xem documents-maintenance.md. Nó không chạy từ UI, không tự sửa khi startup, không thay quy tắc A/B/khảo sát. Kết quả cuối và giới hạn được ghi tại implementation-status.md. Viewer vẫn dùng blob; gỡ khỏi phiên giữ thư viện, xóa toàn thư viện xử lý mọi liên kết hiện có.

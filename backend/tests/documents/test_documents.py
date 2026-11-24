@@ -158,7 +158,8 @@ def test_stream_ranges_and_unicode(env, monkeypatch):
         assert r.headers['x-content-type-options']=='nosniff'
     r=c.get(url,headers={'Range':'bytes=0-9'})
     assert r.headers['content-range']==f'bytes 0-9/{len(data)}'
-    assert c.get(url,headers={'Range':'bytes=999999-'}).status_code==416
+    beyond=c.get(url,headers={'Range':'bytes=999999-'})
+    assert beyond.status_code==416 and beyond.headers['content-range']==f'bytes */{len(data)}'
     assert c.get(url,headers={'Range':'nonsense'}).status_code==400
     for tag in (full.headers['etag'],full.headers['last-modified']):
         assert c.get(url,headers={'Range':'bytes=0-9','If-Range':tag}).content==data[:10]
@@ -293,3 +294,15 @@ def test_rollback_restores_session_links_and_active_version(env,monkeypatch):
         assert row.document_id==did and row.state_version==3
         assert db.get(SessionDocumentModel,(sid,did)) is not None
     assert c.get(f'/api/v1/documents/{did}/file').status_code==200
+
+
+def test_windows_reader_blocks_delete_without_losing_metadata(env):
+    import os
+    if os.name!='nt': pytest.skip('Windows file sharing semantics')
+    c,e,s,*_=env; did=send(c).json()['id']; main=next(s.root.glob('*.pdf'))
+    with main.open('rb') as reader:
+        assert reader.read(5)==b'%PDF-'
+        result=c.delete(f'/api/v1/documents/{did}')
+        assert result.status_code==409
+        assert c.get(f'/api/v1/documents/{did}').status_code==200
+    assert c.delete(f'/api/v1/documents/{did}').status_code==204

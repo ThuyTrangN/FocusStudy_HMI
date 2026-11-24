@@ -468,7 +468,9 @@ test("library deletion confirms sampled usage, cancels safely and closes reading
   expect(range.status()).toBe(206);
   expect(await range.body()).toEqual(bytes.subarray(0,16));
   expect(range.headers()["content-range"]).toBe(`bytes 0-15/${bytes.length}`);
-  expect((await page.request.get(fileUrl,{headers:{Range:"bytes=999999-"}})).status()).toBe(416);
+  const beyond=await page.request.get(fileUrl,{headers:{Range:"bytes=999999-"}});
+  expect(beyond.status()).toBe(416);
+  expect(beyond.headers()["content-range"]).toBe(`bytes */${bytes.length}`);
   const stale=await page.request.get(fileUrl,{headers:{Range:"bytes=0-15","If-Range":'"stale"'}});
   expect(stale.status()).toBe(200); expect(await stale.body()).toEqual(bytes);
   const library=await context.newPage(); await library.goto("/");

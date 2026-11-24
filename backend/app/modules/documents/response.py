@@ -19,6 +19,9 @@ class OwnedPdfResponse(FileResponse):
             if message["type"] == "http.response.start":
                 start = message
                 headers = dict(message["headers"])
+                # Starlette 0.46.2 omits the unit in its 416 Content-Range.
+                if message["status"] == 416 and headers.get(b"content-range", b"").startswith(b"*/"):
+                    headers[b"content-range"] = b"bytes " + headers[b"content-range"]
                 headers[b"cache-control"] = b"private, no-store"
                 headers[b"x-content-type-options"] = b"nosniff"
                 start["headers"] = list(headers.items())
