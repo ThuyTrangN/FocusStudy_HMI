@@ -92,3 +92,11 @@ Hợp đồng đầy đủ, enum, nội dung cần nhóm duyệt, provenance và
 - Dữ liệu test riêng; không thay DB/PDF thật, không migrate thật, không restart dịch vụ thật, không push/deploy. Code cần schema evaluation_003 trước khi dùng với DB thực; bước nâng DB thật chưa được thực hiện.
 
 Commit backend `556b01d` giữ model/service/migration/tests cùng nhau; commit UI tiếp theo giữ component/test/browser/docs. Khi hoàn tác, revert UI trước rồi backend. Git revert chỉ đổi code, không hạ schema hoặc chuyển câu trả lời v2 thành v1. Nếu môi trường đã có v2/history, không chạy lại code cũ chỉ biết v1 trên DB đó; cần kế hoạch bảo toàn/đọc dữ liệu riêng. Downgrade có dữ liệu consent/history bị chặn. Không dùng reset/amend/rebase.
+
+
+## 24/11/2026 — Nền admin/SUS
+Admin router/service/query riêng, dùng chung progress thuần với owner; history giữ URL và quyền. SUS tính từ current answers theo version, không đổi payload. Xem [bàn giao admin](admin-evaluation-handoff.md) cho endpoint/filter/quyền/CSV/kiểm thử và fixture role. Head vẫn evaluation_003, không migrate dữ liệu thật.
+
+
+### UI admin đã hoàn thiện trong phạm vi đọc
+Có danh sách/chi tiết, filter, thống kê SUS, CSV, consent và history. Dữ liệu nhạy cảm được xóa khỏi UI khi nhận401/403; poll15s/focus không thay history đang đọc. 138 backend, 7 unit frontend, 13 browser toàn suite và build pass; xem admin-evaluation-handoff.md cho giới hạn/fixture/revert. Các ghi chú “chưa có UI admin” ở mốc cũ phía trên được thay thế bởi mốc này. Không có sửa/xóa khảo sát hoặc admin PDF.

@@ -77,19 +77,3 @@ def annotate(sid: UUID, body: Annotation, user: User, db: Database) -> Annotatio
 def questionnaires(user: User):
     from .questionnaires import CATALOG
     return CATALOG
-
-
-Admin = Annotated[UserModel, Depends(require_admin)]
-
-@router.get("/admin/sessions/{sid}/survey/history")
-def session_history(sid: UUID, admin: Admin, db: Database, response: Response,
-                    cursor: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=100)):
-    response.headers["Cache-Control"] = "private, no-store"
-    return service.history(db, "session", sid, cursor, limit)
-
-
-@router.get("/admin/evaluations/{eid}/survey/history")
-def final_history(eid: UUID, admin: Admin, db: Database, response: Response,
-                  cursor: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=100)):
-    response.headers["Cache-Control"] = "private, no-store"
-    return service.history(db, "final", eid, cursor, limit)

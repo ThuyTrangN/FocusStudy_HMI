@@ -18,6 +18,7 @@ from .modules.calibration.router import router as calibration
 from .modules.support.router import router as support
 from .modules.reports.router import router as reports
 from .modules.evaluation.router import router as evaluation
+from .modules.evaluation.admin_router import router as admin_evaluation
 from .realtime.endpoint import router as realtime
 
 
@@ -75,6 +76,7 @@ for router in (
     support,
     reports,
     evaluation,
+    admin_evaluation,
     realtime,
 ):
     api.include_router(router)

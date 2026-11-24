@@ -94,3 +94,17 @@ Hợp đồng mới ở contracts.md và database-design.md là đề xuất tri
 - Chưa kiểm chứng tải cao, nhiều backend host/DB engine khác SQLite, crash mất điện hoặc thử người tham gia thật. Chưa có UI admin history/re-consent. Client cũ không If-Match chưa có chống lost update ở UI (revision giữ nội dung thay thế).
 - File backend: evaluation/{schemas,models,repository,service,router}.py; mới questionnaires.py/json, migration evaluation_003_feedback_history.py và test_versioned_surveys.py. Frontend: EvaluationPanel.jsx/useApiScope.js, mới Questionnaire.jsx, mở rộng study-flow.spec.js. Docs: evaluation-versioning, evaluation-handoff, contracts, database-design, study-flow-handoff và file này.
 - Commit backend 556b01d; UI/test/docs ở commit kế tiếp. Không sửa/commit AGENTS.md, cấu hình cá nhân, DB/PDF, backup, screenshot hay log. Không migrate thật, push/deploy hoặc khởi động lại dịch vụ thật.
+
+
+## 24/11/2026 — Admin Evaluation và SUS: backend
+Nền 13dadae, đúng Trang tại D:/Trang/HMI và remote ThuyTrangN/FocusStudy_HMI; ban đầu chỉ AGENTS.md local untracked. Đã thêm admin read API, filter/cursor/snapshot giới hạn, tiến độ chung, SUS và CSV an toàn; tái sử dụng history v1/v2/consent. Toàn backend 138 passed, 1 warning AnyIO/Starlette. Không đổi schema (evaluation_003), DB/PDF thật, không migrate/push/deploy. Hợp đồng và giới hạn: [admin-evaluation-handoff.md](admin-evaluation-handoff.md).
+
+
+### Chốt UI admin/SUS
+- Có trang Quản trị buổi thử theo /auth/me.role, danh sách/filter/trang tiếp, tiến độ và lần hủy/thử lại, v1/v2/consent/history, SUS theo version và CSV. Không có quyền PDF riêng tư, grant API hoặc thao tác sửa câu trả lời.
+- 138 backend pass; 7 frontend unit pass; 13 browser Edge pass toàn suite; build pass. Đã xem mobile375/desktop1440, keyboard, HTMLtext, SUS0, legacy snapshot và thu hồi quyền. Lượt browser đầu có lỗi fixture trùng mã, đã sửa fixture và chạy lại toàn bộ pass.
+- Poll summary15s/focus kiểm tra quyền; chi tiết/history tải lại explicit, không realtime. 1.000 buổi/5.000 phiên tối đa, vượt cap trả422; cursor đổi dữ liệu trả409. Các giới hạn snapshot và nội dung v2 chưa duyệt ghi trong admin-evaluation-handoff.md.
+- File backend: main.py, evaluation/{admin_router,admin_service,calculations,repository,schemas,service,router}.py, reports/export.py, test_admin.py. Frontend: AdminEvaluationPanel.jsx, main.jsx, style.css, study-flow.spec.js và admin_fixture.py. Docs: admin-evaluation-handoff, evaluation-handoff, contracts và implementation-status.
+- DB/PDF thật giữ nguyên; không migration, cấp role thật, push/deploy. AGENTS.md giữ local không commit. Một commit tính năng đồng bộ API/UI/test/docs, hash bàn giao cuối; revert commit để hoàn tác code, không downgrade DB.
+
+Kiểm tra cuối: sau siết cursor sai kiểu, 31 test admin/SUS pass lại; sau chỉnh nhãn helpfulness null, 2 browser admin pass lại và build pass. Toàn regression trước đó 138 backend/13 browser pass. Hai server test 8001/8083 đã dừng sau runner.

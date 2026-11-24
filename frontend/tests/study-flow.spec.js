@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 const uid = () => crypto.randomUUID().replaceAll("-", "").slice(0, 14);
 async function call(page, method, url, body) {
@@ -652,4 +653,86 @@ test("questionnaire load failure can retry and 422 keeps unsaved form",async({pa
   await page.locator('input[name="difficulty_steps"]').nth(3).uncheck();
   await page.getByRole("button",{name:"Lưu câu trả lời",exact:true}).click();
   await expect(page.getByText("Đã lưu câu trả lời.",{exact:true})).toBeVisible();
+});
+
+
+function adminFixture(operation,target,role="admin") {
+  const db=path.join(path.dirname(fixture()),"browser.sqlite3");
+  execFileSync(path.resolve("../.venv/Scripts/python.exe"),["tests/admin_fixture.py",db,operation,target,"--role",role]);
+}
+async function prepareAdmin(page, participant = "ADMIN_REVIEW") {
+  await login(page);
+  const record=await seedSurvey(page,participant,answersV1);
+  adminFixture("legacy-survey",record.sid);
+  await call(page,"PUT",record.path,{...answersV1,questionnaire_version:"session-pilot-v2",actual_experience:'<img src=x onerror="alert(1)"> Góp ý',prompt_exposure:"not_seen"});
+  let b=await call(page,"POST","/sessions",{evaluation_id:record.eid,condition:"B",goal:"B thử",planned_duration_ms:1000,activity_mode:"reading"});
+  for(const action of ["start","finish"]) b=await call(page,"POST",`/sessions/${b.id}/${action}`,{event_id:crypto.randomUUID(),expected_state_version:b.state_version,client_at:new Date().toISOString()});
+  await call(page,"PUT",`/sessions/${b.id}/survey`,answersV1);
+  await call(page,"PUT",`/evaluations/${record.eid}/survey`,{questionnaire_version:"sus-vi-pilot-v2",sus_answers:[1,5,1,5,1,5,1,5,1,5],comments:"Tiếng Việt, có dấu",improvement_priority:["pdf"]});
+  await expect(page.getByRole("button",{name:"Quản trị buổi thử",exact:true})).toHaveCount(0);
+  expect((await page.request.get("/api/v1/admin/evaluations")).status()).toBe(403);
+  await page.getByRole("button",{name:"Đăng xuất",exact:true}).click();
+  await login(page);
+  const email=(await call(page,"GET","/auth/me")).email;
+  adminFixture("role",email);await page.reload();
+  await expect(page.getByText("Bạn học thử · Quản trị viên",{exact:true})).toBeVisible();
+  await page.getByRole("button",{name:"Quản trị buổi thử",exact:true}).click();
+  return {...record,email};
+}
+
+test("admin reviews filtered current surveys, SUS zero, legacy history and CSV; revocation clears data",async({page})=>{
+  const r=await prepareAdmin(page);
+  await page.getByLabel("Mã người tham gia (khớp chính xác)").fill("ADMIN_REVIEW");
+  await page.getByRole("button",{name:"Áp dụng bộ lọc",exact:true}).click();
+  await expect(page.getByRole("heading",{name:"Trong phạm vi đã lọc: 1 buổi",exact:true})).toBeVisible();
+  const downloadPromise=page.waitForEvent("download");
+  await page.getByRole("button",{name:"Tải CSV theo bộ lọc đã áp dụng",exact:true}).click();
+  const downloaded=await downloadPromise;const csv=fs.readFileSync(await downloaded.path(),"utf8");
+  expect(csv).toContain("ADMIN_REVIEW");expect(csv).toContain("sus_score_0_100");expect(csv).toContain("Tiếng Việt");
+  await page.getByRole("button",{name:"Xem buổi ADMIN_REVIEW",exact:true}).click();
+  await expect(page.getByText("Điểm SUS về khả dụng (0–100): 0",{exact:true})).toBeVisible();
+  await expect(page.getByText("Đã ghi đồng ý theo dữ liệu cũ; chưa ghi nhận phiên bản thông báo/thời điểm xác nhận.",{exact:true})).toBeVisible();
+  await expect(page.getByText('<img src=x onerror="alert(1)"> Góp ý',{exact:true})).toBeVisible();
+  await expect(page.locator(".admin-evaluation img")).toHaveCount(0);
+  await expect(page.getByText("Chưa thấy",{exact:true})).toBeVisible();
+  await expect(page.getByText("Chưa đủ trải nghiệm để đánh giá",{exact:true})).toHaveCount(2);
+  await page.getByRole("button",{name:"Lịch sử khảo sát lần 1",exact:true}).click();
+  await expect(page.getByRole("region",{name:"Lịch sử sửa"})).toContainText("Snapshot dữ liệu cũ.");
+  for(const width of [375,1440]) {
+    await page.setViewportSize({width,height:900});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    await page.screenshot({path:`../data/study-flow-tests/admin-${width}.png`,fullPage:true});
+  }
+  await page.getByRole("button",{name:"Lịch sử khảo sát cuối buổi",exact:true}).focus();await page.keyboard.press("Enter");
+  await expect(page.getByRole("region",{name:"Lịch sử sửa"})).toContainText("sus-vi-pilot-v2");
+  adminFixture("role",r.email,"user");
+  await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+  await expect(page.getByText(/Quyền quản trị không còn khả dụng/)).toBeVisible();
+  await expect(page.locator(".admin-evaluation")).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"Quản trị buổi thử",exact:true})).toHaveCount(0);
+  expect((await page.request.get("/api/v1/admin/evaluations/export.csv")).status()).toBe(403);
+});
+
+test("admin abandons slow detail, filters safely, retries errors and clears on 401",async({page})=>{
+  const r=await prepareAdmin(page,"ADMIN_ASYNC");
+  await expect(page.getByRole("button",{name:"Xem buổi ADMIN_ASYNC",exact:true})).toBeEnabled();
+  let release,started;const gate=new Promise(resolve=>release=resolve), pending=new Promise(resolve=>started=resolve);
+  await page.route("**/api/v1/admin/evaluations/"+r.eid,async route=>{const response=await route.fetch();started();await gate;await route.fulfill({response}).catch(()=>{});});
+  await page.getByRole("button",{name:"Xem buổi ADMIN_ASYNC",exact:true}).click();await pending;
+  await page.getByRole("button",{name:"Không gian học",exact:true}).click();
+  await page.getByRole("button",{name:"Quản trị buổi thử",exact:true}).click();
+  await page.getByLabel("Mã người tham gia (khớp chính xác)").fill("NO_MATCH");
+  await page.getByRole("button",{name:"Áp dụng bộ lọc",exact:true}).click();release();
+  await expect(page.getByText("Không có buổi phù hợp.",{exact:true})).toBeVisible();
+  await expect(page.getByRole("heading",{name:"Buổi ADMIN_ASYNC",exact:true})).toHaveCount(0);
+  await page.route("**/api/v1/admin/evaluations?**",route=>route.fulfill({status:503,json:{error:{message:"Test unavailable"}}}));
+  await page.getByRole("button",{name:"Tải lại danh sách",exact:true}).click();
+  await expect(page.getByRole("alert")).toContainText("Test unavailable");
+  await page.unroute("**/api/v1/admin/evaluations?**");
+  await page.getByRole("button",{name:"Tải lại danh sách",exact:true}).click();
+  await expect(page.getByText("Không có buổi phù hợp.",{exact:true})).toBeVisible();
+  await page.route("**/api/v1/admin/evaluations?**",route=>route.fulfill({status:401,json:{error:{message:"Expired"}}}));
+  await page.getByRole("button",{name:"Tải lại danh sách",exact:true}).click();
+  await expect(page.locator(".admin-evaluation")).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"Đăng nhập",exact:true})).toBeVisible();
 });

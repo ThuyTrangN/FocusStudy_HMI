@@ -93,3 +93,54 @@ def save_versioned_answers(db, model, keys, body, editor, expected=None):
         questionnaire_version=body.questionnaire_version, editor_id=editor, edited_at=now,
         captured_at=now, original_submitted_at=None, provenance="observed"))
     db.flush()
+
+
+ADMIN_MAX_EVALUATIONS = 1000
+ADMIN_MAX_SESSIONS = 5000
+
+
+def admin_bundle(db, filters, as_of, eid=None):
+    """Three bulk SELECTs in one read snapshot; no owner impersonation or N+1."""
+    from sqlalchemy import func
+    from .models import FinalSurveyRecord
+    from ...core.errors import AppError
+    connection = db.connection()
+    if not connection.connection.driver_connection.in_transaction:
+        connection.exec_driver_sql("BEGIN")
+    query = select(EvaluationRecord)
+    if eid is not None:
+        query = query.where(EvaluationRecord.id == str(eid))
+    else:
+        query = query.where(func.julianday(EvaluationRecord.created_at) <= func.julianday(as_of.isoformat()))
+        for key in ("participant_code", "order", "protocol_version"):
+            value = getattr(filters, key)
+            column = EvaluationRecord.order_code if key == "order" else getattr(EvaluationRecord, key)
+            if value is not None: query = query.where(column == value)
+        for value, lower in ((filters.created_from, True), (filters.created_to, False)):
+            if value is not None:
+                expr = func.julianday(EvaluationRecord.created_at)
+                query = query.where(expr >= func.julianday(value.isoformat()) if lower else expr <= func.julianday(value.isoformat()))
+        if filters.questionnaire_version:
+            if filters.questionnaire_scope == "final":
+                exists = select(FinalSurveyRecord.evaluation_id).where(
+                    FinalSurveyRecord.evaluation_id == EvaluationRecord.id,
+                    FinalSurveyRecord.questionnaire_version == filters.questionnaire_version).exists()
+            else:
+                exists = select(StudySessionModel.id).join(SessionSurveyRecord, SessionSurveyRecord.session_id == StudySessionModel.id).where(
+                    StudySessionModel.evaluation_id == EvaluationRecord.id,
+                    StudySessionModel.owner_id == EvaluationRecord.owner_id,
+                    SessionSurveyRecord.questionnaire_version == filters.questionnaire_version).exists()
+            query = query.where(exists)
+    rows = db.scalars(query.order_by(EvaluationRecord.created_at, EvaluationRecord.id).limit(ADMIN_MAX_EVALUATIONS+1)).all()
+    if len(rows) > ADMIN_MAX_EVALUATIONS:
+        raise AppError("ADMIN_SCOPE_TOO_LARGE", "Phạm vi vượt 1.000 buổi; hãy thu hẹp bộ lọc.", 422)
+    if not rows: return [], [], []
+    ids = [r.id for r in rows]
+    sessions = db.execute(select(StudySessionModel, SessionSurveyRecord).outerjoin(
+        SessionSurveyRecord, SessionSurveyRecord.session_id == StudySessionModel.id).where(
+        StudySessionModel.evaluation_id.in_(ids)).order_by(StudySessionModel.created_at, StudySessionModel.id)
+        .limit(ADMIN_MAX_SESSIONS+1)).all()
+    if len(sessions) > ADMIN_MAX_SESSIONS:
+        raise AppError("ADMIN_SCOPE_TOO_LARGE", "Phạm vi vượt 5.000 phiên; hãy thu hẹp bộ lọc.", 422)
+    finals = db.scalars(select(FinalSurveyRecord).where(FinalSurveyRecord.evaluation_id.in_(ids))).all()
+    return rows, sessions, finals

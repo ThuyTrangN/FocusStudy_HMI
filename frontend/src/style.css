@@ -463,3 +463,15 @@ nav button[aria-current="page"]:hover {
   background: #064447;
   color: white;
 }
+
+
+.admin-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 1rem; }
+.admin-filters label { margin: 0; }
+.admin-summary, .admin-detail article { background: #fff; border: 1px solid #d8e4df; border-radius: 14px; padding: 1.2rem; margin: 1rem 0; }
+.admin-list { padding: 0; list-style: none; }
+.admin-list li { display: flex; justify-content: space-between; gap: 1rem; align-items: center; border-bottom: 1px solid #d8e4df; padding: 1rem 0; }
+.admin-answers dt { font-weight: 600; margin-top: .8rem; }
+.admin-answers dd { margin: .3rem 0 .8rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.admin-evaluation pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.admin-evaluation button { margin: .25rem; }
+@media (max-width: 600px) { .admin-list li { align-items: stretch; flex-direction: column; } }

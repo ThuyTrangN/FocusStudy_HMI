@@ -9,14 +9,11 @@ from ..sessions.models import StudySessionModel
 from ...core.errors import ConflictError, ForbiddenError, NotFoundError
 
 
-def describe(db, row):
-    metadata = EvaluationInput.model_validate_json(row.payload)
-    links = [LinkedSession(id=s.id, condition=s.condition, status=s.status,
-                           state_version=s.state_version, surveyed=survey is not None)
-             for s, survey in repo.sessions(db, row)]
+def progress(order_code, links):
+    """Shared owner/admin A/B rule; links retain created_at/id order."""
     next_condition = None
     pair_complete = True
-    order = ("A", "B") if metadata.order == "A_FIRST" else ("B", "A")
+    order = ("A", "B") if order_code == "A_FIRST" else ("B", "A")
     for condition in order:
         current = next((s for s in links if s.condition == condition and s.status != "cancelled"), None)
         if current is None or current.status != "completed" or not current.surveyed:
@@ -25,6 +22,15 @@ def describe(db, row):
             if current is None and not later_attempt_exists:
                 next_condition = condition
             break
+    return next_condition, pair_complete
+
+
+def describe(db, row):
+    metadata = EvaluationInput.model_validate_json(row.payload)
+    links = [LinkedSession(id=s.id, condition=s.condition, status=s.status,
+                           state_version=s.state_version, surveyed=survey is not None)
+             for s, survey in repo.sessions(db, row)]
+    next_condition, pair_complete = progress(metadata.order, links)
     return Evaluation(**metadata.model_dump(exclude={"consent_version"}), consent_version=row.consent_version,
                       consented_at=row.consented_at, id=row.id, sessions=links,
                       session_ids=[s.id for s in links], next_condition=next_condition,

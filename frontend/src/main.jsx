@@ -6,6 +6,7 @@ import StudyPanel from "./StudyPanel";
 import DocumentsPanel from "./DocumentsPanel";
 import EvaluationPanel from "./EvaluationPanel";
 import ReportsPanel from "./ReportsPanel";
+import AdminEvaluationPanel from "./AdminEvaluationPanel";
 import "./style.css";
 function remembered() {
   try {
@@ -141,6 +142,7 @@ function App() {
             ["documents", "Thư viện PDF"],
             ["evaluation", "Buổi đánh giá"],
             ["reports", "Báo cáo"],
+            ...(user.role === "admin" ? [["admin", "Quản trị buổi thử"]] : []),
           ].map(([key, label]) => (
             <button
               key={key}
@@ -178,6 +180,13 @@ function App() {
                 }}
               />
             )}
+            {tab === "admin" && user.role === "admin" && <AdminEvaluationPanel onAccessLost={async (status) => {
+              setTab("study");
+              if (status === 403) {
+                await loadIdentity();
+                setMessage("Quyền quản trị không còn khả dụng. Dữ liệu quản trị đã được xóa khỏi giao diện.");
+              }
+            }} />}
             {tab === "documents" && <DocumentsPanel />}
             {tab === "evaluation" && (
               <EvaluationPanel

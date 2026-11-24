@@ -117,3 +117,97 @@ class Evaluation(EvaluationInput):
     next_condition: Literal["A", "B"] | None
     pair_complete: bool
     final_submitted: bool
+
+
+class AdminFilters(Model):
+    participant_code: str | None = Field(default=None, min_length=1, max_length=32)
+    status: Literal["not_started", "in_progress", "incomplete", "awaiting_final", "complete"] | None = None
+    order: Literal["A_FIRST", "B_FIRST"] | None = None
+    protocol_version: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    questionnaire_version: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    questionnaire_scope: Literal["session", "final"] | None = None
+    created_from: UTC | None = None
+    created_to: UTC | None = None
+    as_of: UTC | None = None
+
+    @field_validator("participant_code", mode="before")
+    @classmethod
+    def trim_code(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def coherent(self):
+        if bool(self.questionnaire_version) != bool(self.questionnaire_scope):
+            raise ValueError("Specify both questionnaire_version and questionnaire_scope")
+        if self.created_from and self.created_to and self.created_from > self.created_to:
+            raise ValueError("created_from must not exceed created_to")
+        return self
+
+class AdminSurvey(Model):
+    status: Literal["not_submitted", "available", "unsupported_version", "invalid_payload"]
+    questionnaire_version: str | None = None
+    payload: dict | None = None
+    submitted_at: str | None = None
+
+class AdminSus(Model):
+    status: Literal["not_submitted", "available", "unsupported_version", "invalid_answers"]
+    score: float | None
+
+class AdminSession(Model):
+    id: UUID
+    condition: str
+    status: str
+    state_version: int
+    created_at: str
+    started_at: str | None
+    ended_at: str | None
+    planned_duration_ms: int
+    survey: AdminSurvey
+
+class AdminEvaluation(Model):
+    id: UUID
+    participant_code: str
+    order: str
+    protocol_version: str
+    created_at: str
+    consent: bool | None
+    consent_version: str | None
+    consented_at: str | None
+    consent_status: Literal["versioned", "legacy", "not_recorded"]
+    status: str
+    pair_complete: bool
+    final_submitted: bool
+    next_condition: str | None
+    sessions: list[AdminSession]
+    final_survey: AdminSurvey
+    sus: AdminSus
+
+class AdminEvaluationPage(Model):
+    items: list[AdminEvaluation]
+    next_cursor: str | None
+    as_of: UTC
+    total_evaluations: int
+
+class AdminSusGroup(Model):
+    version: str
+    submitted: int
+    sample_size: int
+    not_calculable: int
+    mean_score: float | None
+
+class AdminSummary(Model):
+    as_of: UTC
+    total_evaluations: int
+    pair_complete: int
+    pair_incomplete: int
+    final_submitted: int
+    final_not_submitted: int
+    status_counts: dict[str, int]
+    session_surveys_by_version: dict[str, int]
+    final_surveys_by_version: dict[str, int]
+    sus_by_version: list[AdminSusGroup]
+
+
+class AdminListFilters(AdminFilters):
+    cursor: str | None = Field(default=None, max_length=2048)
+    limit: int = Field(default=20, ge=1, le=100)

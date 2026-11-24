@@ -5,7 +5,9 @@ def safe(value):
     if value is None:
         return ""
     value = str(value)
-    return "'" + value if value.lstrip().startswith(("=", "+", "-", "@")) or value.startswith(("\t", "\r", "\n")) else value
+    leading = value[:len(value)-len(value.lstrip())]
+    dangerous = value.lstrip().startswith(("=", "+", "-", "@")) or any(c in leading for c in "\t\r\n")
+    return "'" + value if dangerous else value
 
 def encode_csv(report, timeline):
     stream = io.StringIO(newline="")
