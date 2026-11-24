@@ -65,3 +65,6 @@ Test Reports dùng Auth thật, SQLite tạm, owner khác, 401, CSV tiếng Vi�
 - npm ci báo 1 vulnerability high trong dependency tree hiện có; chưa đổi phiên bản dependency trong đợt Reports.
 - Chưa kiểm chứng Docker, webcam/AI/Support production, UI mobile và toàn bộ luồng tạo/điều khiển phiên qua browser. UI dùng session có sẵn; dữ liệu fixture không được đưa vào DB ứng dụng.
 - Timeline và CSV hiện dựng từ dữ liệu phiên trong bộ nhớ; cần tối ưu truy vấn/streaming khi log rất lớn. Cursor dùng thứ tự ổn định nhưng không đóng băng dữ liệu giữa các trang.
+
+## Điều hướng chung 24/11/2026
+StudyPanel mở ReportsPanel bằng initialSessionId của cùng phiên. Remount sau chuyển tab đọc mới report/events; helper API chung xử lý 401, abort và bỏ response cũ. Không thay công thức hoặc nguồn AI. Xem study-flow-handoff.md.

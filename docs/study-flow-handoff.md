@@ -1,0 +1,45 @@
+# Bàn giao luồng học chung — 24/11/2026
+
+## Phạm vi và nền
+Repo D:/Trang/HMI, nhánh Trang, nền 738329d. Đã đọc AGENTS.md, bàn giao nhiều PDF/Auth, Evaluation/Reports và demo local FocusStudy_source trên ổ D. Không thay schema/backend hoặc DB thật; không commit/push/deploy.
+
+## File
+- api.js: helper JSON/FormData, cookie same-origin, CSRF, 204/blob/raw response, lỗi có status/kind/code/details, AbortSignal; không retry tự động.
+- useApiScope.js: AbortController theo vòng đời panel.
+- main.jsx/AuthMenu.jsx: /auth/me sau login, user/role, logout, 401, điều hướng và session_id gợi ý đã xác minh.
+- StudyPanel.jsx/sessionView.js: snapshot canonical, list/create explicit, commands, timer, PDF và callbacks Evaluation/Reports.
+- DocumentsPanel.jsx: cùng thư viện cho trang học và tab riêng, pagination, upload/link riêng, retry liên kết. Xóa thư viện lấy usage rồi xác nhận; trang học chỉ gỡ liên kết.
+- PdfViewer.jsx: native iframe PDF từ blob tải có auth, cleanup object URL/request, mở tab riêng; chưa có viewer nâng cao.
+- EvaluationPanel.jsx: giữ khảo sát v1/SUS và rule backend; bỏ điều khiển phiên trùng, mở StudyPanel bằng response id; survey đúng sid khi trở lại từ completed.
+- ReportsPanel.jsx: helper chung, initialSessionId, cleanup và báo cáo đúng phiên. reportView.js/reportView.test.js chỉ định dạng code.
+- style.css/study-flow-design.md: ivory/teal/mint theo demo, card và reading surface responsive, focus/disabled/loading/error.
+- playwright.config.js/tests/start_backend.py/tests/study-flow.spec.js: server/DB test độc lập; package/lock thêm Playwright. vite.config.js hỗ trợ FOCUSSTUDY_API_PROXY cho test, mặc định localhost:8000 giữ nguyên.
+
+## Luồng
+Auth → danh sách hoặc tạo phiên → StudyPanel(sid) → Documents upload/link/select → đọc → finish → nếu có evaluation_id: callback mở Evaluation đúng buổi và khảo sát sid → backend mở lượt tiếp theo → đủ cặp và hai khảo sát mới mở SUS. Phiên thường không có yêu cầu khảo sát.
+Chuyển tab/remount không POST tạo phiên. sessionStorage chỉ chứa ID phiên, không token/cookie/câu trả lời. Logout/401 unmount panel, abort requests và clear ID.
+Snapshot và danh sách tài liệu đọc cùng state_version; nếu thay đổi liên tục, báo conflict. Timer cộng monotonic elapsed vào active_ms khi running, không tự ghi thời lượng/chuyển trạng thái. Poll 15s và focus đồng bộ; cleanup timer/listener khi rời trang.
+Lệnh mới GET snapshot trước, tạo event_id; mất response thì hiển thị retry dùng cùng ID/body/action. 409 refresh rồi báo, không tự thực hiện lệnh với version mới.
+
+## Hợp đồng dùng thực tế
+- CSRF mặc định csrf_token / X-CSRF-Token theo Settings. Nếu deployment đổi tên, build frontend với VITE_CSRF_COOKIE_NAME/VITE_CSRF_HEADER_NAME tương ứng.
+- GET /sessions/{sid}/documents trả items[{document_id,linked_at}], active_document_id, state_version; metadata tên file lấy /documents/{did}.
+- PUT/DELETE /sessions/{sid}/documents/{did}, PUT /sessions/{sid}/active-document/{did}: không body, không invent command/version fields. Terminal khóa sửa tài liệu.
+- /documents/{did}/usage trả session_count, không dùng linked_session_count trong đề xuất cũ.
+- GET /auth/me giữ role nhưng admin không có quyền PDF khác owner theo suy đoán frontend.
+- Chưa có API/UI admin Evaluation mới trong đợt này; câu hỏi/consent cũ giữ nguyên.
+
+## Chạy kiểm thử trên Windows
+Từ D:/Trang/HMI, dùng Node/npm và .venv đã có dependencies backend:
+```powershell
+npm --prefix frontend test
+npm --prefix frontend run build
+npm --prefix frontend run test:browser
+```
+Browser suite yêu cầu Microsoft Edge đã cài. Tự khởi tạo DB mới bằng migration head tại data/study-flow-tests/<timestamp>, kho documents/models riêng, backend 8001, Vite 8083; không reuse dịch vụ có sẵn. Playwright dừng server do suite khởi động sau chạy. Báo cáo JSON, XML backend và screenshots nằm trong data/study-flow-tests, được ignore.
+Test cố ý chặn response ở client để kiểm tra 403/409/network và request bị trì hoãn; không giả dữ liệu AI. Luồng A/B và PDF dùng API/DB thật trong môi trường thử.
+Backend regression đã chạy với FOCUSSTUDY_DB/FOCUSSTUDY_DOCS/FOCUSSTUDY_MODELS trỏ thư mục test và pytest --basetemp riêng.
+
+## Kết quả và giới hạn
+56 backend tests, 7 frontend unit tests, 6 browser tests pass. Build phải chạy lại sau thay đổi; kết quả cuối ghi implementation-status.md. Browser có keyboard Enter, focus và layout 375/1440. Native iframe PDF đã kiểm tra request/auth, mount, đổi tài liệu/cleanup và fallback; không khẳng định native PDF toolbar/rendering đồng nhất trên mọi browser. Vẫn cần viewer có kiểm soát trang/zoom và tối ưu streaming.
+DB thật còn evaluation_001; muốn chạy app mới với dữ liệu thật cần bước migration được cho phép riêng. Đợt này không sửa dữ liệu thật, không làm admin/góp ý version mới.

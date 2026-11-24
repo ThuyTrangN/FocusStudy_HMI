@@ -1,3 +1,31 @@
+# Luồng học chung — 24/11/2026
+
+Mốc nền đã kiểm tra: nhánh Trang, commit 738329d (đã tích hợp be1). Working tree triển khai frontend chưa commit. Backend/schema không thay đổi trong đợt này.
+
+- Đăng nhập/khôi phục qua /auth/me giữ user và role; logout/401 xóa phiên và state UI. sessionStorage chỉ giữ gợi ý session_id, xác minh lại qua backend khi refresh.
+- StudyPanel dùng cùng session_id với Evaluation, snapshot backend điều khiển vòng đời/timer. Tạo phiên thường là thao tác explicit, condition A; phiên Evaluation giữ evaluation_id/condition từ API.
+- Evaluation mở đúng phiên sau tạo hoặc mở lại; kết thúc chuyển đến khảo sát đúng phiên. pair_complete/final_submitted do backend quyết định. Reports mở đúng phiên từ trang học.
+- Gắn/gỡ/chọn nhiều PDF qua API Huy; DocumentsPanel tái sử dụng trong trang học. Upload thành công/gắn thất bại giữ PDF và cho thử lại. Xóa toàn thư viện chỉ ở tab thư viện, đọc session_count và xác nhận trước.
+- Vùng đọc tối thiểu dùng blob có kiểm tra quyền + iframe native PDF, trạng thái tải/lỗi, retry và tab riêng. Điều khiển trang/zoom tùy trình duyệt; viewer nâng cao chưa làm. Backend vẫn read_bytes và client giữ toàn bộ blob; streaming/range là bước sau.
+- Chưa có admin UI ở bản nền nên chưa tạo API/nav admin mới. Có role từ Auth, không suy ra quyền đọc PDF của người khác. Không mở camera/AI.
+
+## Kiểm chứng thực chạy
+- 56 backend tests pass trên DB/kho file tạm; 1 deprecation warning Starlette/AnyIO.
+- Vite production build cuối đợt pass (31 modules); git diff --check không có lỗi whitespace.
+- 7 frontend unit tests pass: JSON/multipart/CSRF/204, lỗi HTTP/non-JSON/AbortSignal, timer và formatter Reports.
+- 6 Edge browser tests pass: A→B→SUS; phiên thường; upload-link failure/retry; command response lost và retry giữ payload; 409/401/403; sai owner; B-first hủy/thử lại; đổi nhanh tài liệu/phiên và bỏ response cũ.
+- Browser kiểm tra 375×812 và 1440×1000 không tràn ngang, keyboard Enter/focus mở lệnh. Screenshot được xem trực tiếp. Chưa kiểm thử screen reader hoặc mọi trình duyệt/mobile native PDF renderer; screenshot iframe trong headless chưa chứng minh nội dung PDF native đã vẽ đầy đủ.
+- Evidence: data/study-flow-tests/browser-results.json, backend-results.xml, study-375.png, study-1440.png. Thư mục này được Git bỏ qua, chỉ dùng dữ liệu test.
+- DB thật data/study.sqlite3 giữ revision evaluation_001, SHA256 DC37B5D10BE9890C54DE49C532ED73CCA1DDDC33649ED038A13E71D0C84F15F3 như trước sửa. Không migrate DB thật. Kho PDF thật vẫn trống.
+
+## Giới hạn backend cần giữ rõ
+API PUT/DELETE nhiều PDF không nhận expected_state_version hoặc command ID; frontend dùng đúng API, khóa thao tác lặp và đọc lại snapshot/danh sách cùng version. Chưa bảo đảm optimistic concurrency giữa nhiều client cho các endpoint này. POST tạo phiên không có idempotency key; khi chưa rõ kết quả, UI yêu cầu tải lại thay vì tự retry. Cơ chế command của backend cũ chưa phân biệt action trong hash; frontend tạo ID riêng từng hành động và chỉ retry đúng payload/action.
+
+Chi tiết và cách chạy test: [study-flow-handoff.md](study-flow-handoff.md).
+
+---
+Các mục dưới đây là lịch sử trước đợt này, không thay thế trạng thái 24/11 ở trên.
+
 # Evaluation pilot trên nhánh Trang
 
 Đã triển khai API, migration, kiểm thử và giao diện cho buổi A/B, khảo sát phiên và SUS. Hợp đồng technical-test, trạng thái pilot và giới hạn tích hợp được ghi trong [bàn giao Evaluation](evaluation-handoff.md).

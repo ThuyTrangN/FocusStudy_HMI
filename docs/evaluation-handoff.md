@@ -72,3 +72,6 @@ Dùng tài khoản demo và hai PDF dễ phân biệt. Khởi động web theo m
 Khi cô hỏi về dữ liệu AI, Trang có thể nói “Phần thời gian lấy từ Sessions. Báo cáo hiện cho biết nguồn quan sát nào chưa tích hợp. Nhóm cần nối dữ liệu AI và lời nhắc thực tế trước khi đánh giá tác động của điều kiện B.”
 
 Sau demo, ghi lại thứ tự và thời lượng nhóm duyệt, hai PDF tương ứng với mã nào, các câu khảo sát cần sửa và người xác nhận dữ liệu Support ở điều kiện B. Dùng các quyết định này để chuẩn bị buổi thử với người tham gia.
+
+## Luồng học chung 24/11/2026
+Tạo phiên A/B trả snapshot và chuyển sang StudyPanel bằng đúng ID; mở lại không tạo phiên. Điều khiển vòng đời chuyển về trang học. Khi hoàn tất, nút khảo sát mở đúng session_id/evaluation_id; tiến độ và SUS dựa vào backend. Không thay câu hỏi/schema/consent trong đợt này. Xem study-flow-handoff.md và implementation-status.md cho kết quả mới.

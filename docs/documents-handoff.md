@@ -77,3 +77,6 @@ Em đã chạy 16 test toàn backend, gồm upload hợp lệ, lỗi PDF, quyề
 Câu hỏi: Vì sao tách metadata/file? Để DB nhẹ, query quyền/danh sách rõ và file phục vụ riêng. SHA256 làm gì? So sánh nội dung, không phụ thuộc tên. Vì sao theo owner? Không chia sẻ tài liệu hay metadata giữa user ngoài ý muốn.
 Kiểm tra quyền ở đâu? Service truy vấn cả id và owner_id qua repository; router nhận identity từ dependency Auth. DB lỗi sau lưu file? Rollback rồi dọn file đã tạo; test đã mô phỏng commit lỗi. Xóa ảnh hưởng phiên? Hook Sessions clear document_id và tăng state_version, giữ phiên; hiện kiểm chứng bằng stub. Có chống mất điện tuyệt đối không? Chưa; cần đối soát và phục hồi kho file, đã ghi giới hạn.
 Kết luận bàn giao: phần Documents đã có triển khai và test độc lập; còn điều kiện ghép Auth/Sessions/migration/CSRF. Không dùng số test pass để thay thế chứng minh tích hợp production.
+
+## Tích hợp trang học 24/11/2026
+DocumentsPanel dùng chung thư viện và chọn/gắn PDF trong StudyPanel. Upload và gắn tách riêng, lỗi gắn giữ PDF để thử lại. Tab thư viện đọc /usage.session_count trước xác nhận xóa; trang học chỉ gỡ liên kết. PdfViewer tối thiểu native iframe/blob, mở tab riêng, tải/lỗi/cleanup; chưa thay read_bytes hoặc làm range/zoom nâng cao. Xem study-flow-handoff.md.
