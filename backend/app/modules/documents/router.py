@@ -8,6 +8,7 @@ from ...core.contracts import Page, Model
 from .schemas import Document
 from .dependencies import get_storage, get_detach, get_count_sessions
 from . import service
+from .response import OwnedPdfResponse
 
 router = APIRouter(tags=["documents"], responses=STUB_RESPONSES)
 
@@ -25,7 +26,8 @@ def metadata(did: UUID, user=Depends(require_identity), db: Session=Depends(get_
 
 @router.get("/documents/{did}/file", response_class=Response, responses={200: {"content": {"application/pdf": {}}}})
 def read_file(did: UUID, user=Depends(require_identity), db: Session=Depends(get_db), storage=Depends(get_storage)):
-    return Response(service.read_file(db, user.id, did, storage), media_type="application/pdf", headers={"Cache-Control":"private, no-store", "X-Content-Type-Options":"nosniff"})
+    path, filename, info = service.read_file(db, user.id, did, storage)
+    return OwnedPdfResponse(path, filename=filename, stat_result=info)
 
 
 class DocumentUsage(Model):

@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 from uuid import uuid4
 from pathlib import PurePosixPath
+import stat
 from sqlalchemy.exc import IntegrityError
 from starlette.exceptions import HTTPException
 from ...core.contracts import Page
@@ -71,8 +72,12 @@ def list_documents(db, user_id, cursor=None, limit=20, query=None):
 def read_file(db, user_id, document_id, storage):
     row = owned(db, user_id, document_id)
     try:
-        return storage.path(row.storage_key).read_bytes()
-    except FileNotFoundError:
+        path = storage.path(row.storage_key)
+        info = path.stat()
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("Not a regular file")
+        return path, row.filename, info
+    except (OSError, ValueError):
         raise HTTPException(503, "File tài liệu không có trong kho lưu trữ.") from None
 
 

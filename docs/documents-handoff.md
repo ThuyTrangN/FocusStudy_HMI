@@ -80,3 +80,8 @@ Kết luận bàn giao: phần Documents đã có triển khai và test độc l
 
 ## Tích hợp trang học 24/11/2026
 DocumentsPanel dùng chung thư viện và chọn/gắn PDF trong StudyPanel. Upload và gắn tách riêng, lỗi gắn giữ PDF để thử lại. Tab thư viện đọc /usage.session_count trước xác nhận xóa; trang học chỉ gỡ liên kết. PdfViewer tối thiểu native iframe/blob, mở tab riêng, tải/lỗi/cleanup; chưa thay read_bytes hoặc làm range/zoom nâng cao. Xem study-flow-handoff.md.
+
+
+## Phục vụ PDF — 24/11/2026 (thay phần read_bytes cũ)
+FastAPI 0.115.12 / Starlette 0.46.2 thực tế, không nâng dependency. Owner check trước khi lấy đường dẫn nội bộ; path chặn traversal, symlink và Windows ADS. File thường thiếu/không đọc được trả 503 không lộ kho. OwnedPdfResponse dùng FileResponse 64 KiB/chunk, inline tên UTF-8, application/pdf, private/no-store, nosniff. Hoãn response.start đến body đầu tiên để lỗi open sau stat vẫn trả 503. Lỗi I/O sau khi đã gửi body làm kết nối thất bại; người đọc phải thử lại. Kho phải do ứng dụng quản lý, không hỗ trợ tiến trình ngoài thay symlink/file giữa các bước.
+Đã thử request ASGI thật: full 200 đúng bytes; single/prefix/open-ended/suffix Range 206 đúng bytes, Content-Range/Length; malformed 400; vượt EOF 416; If-Range ETag/date khớp 206, không khớp full 200; Range sai owner 404, không auth 401. 17 test Documents pass. Test cấm Path.read_bytes khi GET. Chưa benchmark RAM, không khẳng định multi-range liên trình duyệt. PdfViewer vẫn fetch blob toàn bộ: RAM client chưa giảm.

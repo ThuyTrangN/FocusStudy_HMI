@@ -11,10 +11,10 @@ class FileStorage:
         self.max_bytes = max_bytes
 
     def path(self, key):
-        if Path(key).name != key or "/" in key or "\\" in key or key in (".", ".."):
+        if not key or ":" in key or any(ord(c) < 32 for c in key) or Path(key).name != key or "/" in key or "\\" in key or key in (".", ".."):
             raise ValueError("Invalid storage key")
         p = self.root / key
-        if p.resolve().parent != self.root:
+        if p.is_symlink() or p.resolve().parent != self.root:
             raise ValueError("Invalid storage path")
         return p
 

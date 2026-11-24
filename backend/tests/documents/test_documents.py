@@ -133,3 +133,57 @@ def test_concurrent_duplicate(env):
         results=list(pool.map(lambda _:run(),range(2)))
     assert results[0]==results[1]
     assert len(list(s.root.glob('*.pdf')))==1
+
+
+def test_stream_ranges_and_unicode(env, monkeypatch):
+    from pathlib import Path
+    from urllib.parse import unquote
+    c,e,s,a,b,_=env
+    data=pdf()
+    did=c.post('/api/v1/documents',files={'file':('Bài học tiếng Việt.pdf',data,'application/pdf')}).json()['id']
+    url=f'/api/v1/documents/{did}/file'
+    def forbidden(*args, **kwargs):
+        raise AssertionError('whole-file read_bytes forbidden')
+    monkeypatch.setattr(Path,'read_bytes',forbidden)
+    full=c.get(url)
+    assert full.status_code==200 and full.content==data
+    assert full.headers['content-type']=='application/pdf'
+    assert 'Bài học tiếng Việt.pdf' in unquote(full.headers['content-disposition'])
+    assert full.headers['content-disposition'].startswith('inline;')
+    for value,expected in [('bytes=0-9',data[:10]),('bytes=10-',data[10:]),('bytes=-10',data[-10:])]:
+        r=c.get(url,headers={'Range':value})
+        assert r.status_code==206 and r.content==expected
+        assert int(r.headers['content-length'])==len(expected)
+        assert r.headers['cache-control']=='private, no-store'
+        assert r.headers['x-content-type-options']=='nosniff'
+    r=c.get(url,headers={'Range':'bytes=0-9'})
+    assert r.headers['content-range']==f'bytes 0-9/{len(data)}'
+    assert c.get(url,headers={'Range':'bytes=999999-'}).status_code==416
+    assert c.get(url,headers={'Range':'nonsense'}).status_code==400
+    for tag in (full.headers['etag'],full.headers['last-modified']):
+        assert c.get(url,headers={'Range':'bytes=0-9','If-Range':tag}).content==data[:10]
+    r=c.get(url,headers={'Range':'bytes=0-9','If-Range':'"stale"'})
+    assert r.status_code==200 and r.content==data
+    app.dependency_overrides[require_identity]=lambda:SimpleNamespace(id=b)
+    assert c.get(url,headers={'Range':'bytes=0-9'}).status_code==404
+    app.dependency_overrides.pop(require_identity)
+    assert c.get(url,headers={'Range':'bytes=0-9'}).status_code==401
+
+
+@pytest.mark.parametrize('key',['../secret.pdf','bad:stream.pdf','missing.pdf'])
+def test_unavailable_path_private(env,key):
+    c,e,s,a,*_=env; did=send(c).json()['id']
+    with Session(e) as db:
+        db.get(DocumentRecord,did).storage_key=key; db.commit()
+    r=c.get(f'/api/v1/documents/{did}/file')
+    assert r.status_code==503
+    assert key not in r.text and str(s.root) not in r.text
+
+
+def test_file_disappears_before_open(env,monkeypatch):
+    import anyio
+    c,e,s,*_=env; did=send(c).json()['id']
+    async def fail(*args,**kwargs): raise FileNotFoundError('private path')
+    monkeypatch.setattr(anyio,'open_file',fail)
+    r=c.get(f'/api/v1/documents/{did}/file')
+    assert r.status_code==503 and 'private path' not in r.text
