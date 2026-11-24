@@ -59,7 +59,9 @@ async function survey(page, final = false) {
     }),
   });
   await expect(form).toBeVisible();
-  for (const s of await form.locator("select").all()) await s.selectOption("3");
+  for (const s of await form.locator("select").all()) {
+    if (await s.locator('option[value="3"], option:not([value])').filter({hasText: /^3$/}).count()) await s.selectOption("3");
+  }
   await form.getByRole("button", { name: "Lưu câu trả lời" }).click();
   await expect(
     page.getByText("Đã lưu câu trả lời.", { exact: true }),
@@ -78,6 +80,7 @@ test("A/B shares session, refresh/navigation do not create, PDF and surveys comp
   await page.getByLabel("Mã người tham gia").fill("P" + uid());
   await page.getByLabel("Mã tài liệu lượt 1").fill("READ1");
   await page.getByLabel("Mã tài liệu lượt 2").fill("READ2");
+  await expect(page.getByRole("checkbox")).not.toBeChecked();
   await page.getByRole("checkbox").check();
   await page.getByRole("button", { name: "Tạo buổi", exact: true }).click();
   await page.getByRole("button", { name: /Tạo phiên A/ }).click();
@@ -88,6 +91,9 @@ test("A/B shares session, refresh/navigation do not create, PDF and surveys comp
   const first = await call(page, "GET", "/sessions/" + sid);
   expect(first.condition).toBe("A");
   expect(first.evaluation_id).toBeTruthy();
+  const consent = await call(page, "GET", "/evaluations/" + first.evaluation_id);
+  expect(consent.consent_version).toBe("participation-demo-v1");
+  expect(consent.consented_at).toBeTruthy();
   await page.getByRole("button", { name: "Bắt đầu học", exact: true }).click();
   await ready(page);
   await page.reload();
@@ -535,4 +541,115 @@ test("committed cleanup failure is reported as deleted and pending viewer reques
   await page.getByRole("button",{name:"Xóa khỏi thư viện"}).click();
   await expect(page.getByText("Đã xóa; file chờ dọn kho.",{exact:true})).toBeVisible();
   await expect(page.getByRole("button",{name:"Xóa khỏi thư viện"})).toHaveCount(0);
+});
+
+
+async function seedSurvey(page, code, body) {
+  const evaluation=await call(page,"POST","/evaluations",{participant_code:code,order:"A_FIRST",document_codes:["D1","D2"],consent:true});
+  let s=await call(page,"POST","/sessions",{evaluation_id:evaluation.id,condition:"A",goal:"Khảo sát thử",planned_duration_ms:1000,activity_mode:"reading"});
+  for(const action of ["start","finish"]) s=await call(page,"POST",`/sessions/${s.id}/${action}`,{event_id:crypto.randomUUID(),expected_state_version:s.state_version,client_at:new Date().toISOString()});
+  await call(page,"PUT",`/sessions/${s.id}/survey`,body);
+  return {eid:evaluation.id,sid:s.id,path:`/sessions/${s.id}/survey`};
+}
+const answersV1={questionnaire_version:"session-pilot-v1",answers:{annoyance:1,helpfulness:null,control:4,self_reported_focus:3}};
+
+test("versioned surveys preserve v1, legacy consent, conditional scores and conflict recovery",async({page})=>{
+  await login(page); const record=await seedSurvey(page,"LEGACY",answersV1);
+  await page.getByRole("button",{name:"Buổi đánh giá",exact:true}).click();
+  await page.getByLabel("Chọn buổi",{exact:true}).selectOption(record.eid);
+  await expect(page.getByText("Đã ghi đồng ý theo dữ liệu cũ; chưa ghi nhận phiên bản thông báo/thời điểm xác nhận.",{exact:true})).toBeVisible();
+  await page.getByRole("button",{name:"Xem / sửa khảo sát",exact:true}).click();
+  await expect(page.getByText("Phiên bản: session-pilot-v1",{exact:true})).toBeVisible();
+  await expect(page.locator('select[name="helpfulness"]')).toHaveValue("na");
+  await page.locator('select[name="annoyance"]').selectOption("5");
+  await page.getByRole("button",{name:"Mở lại bản đã lưu (bỏ thay đổi chưa lưu)",exact:true}).click();
+  await expect(page.locator('select[name="annoyance"]')).toHaveValue("1");
+  await page.getByRole("button",{name:"Chuyển sang v2 (bản đề xuất)",exact:true}).click();
+  await expect(page.locator('textarea[name="actual_experience"]')).toHaveValue("");
+  await page.locator('textarea[name="actual_experience"]').fill("Khó chuyển tài liệu");
+  const exposure=page.locator('select[name="prompt_exposure"]');
+  await exposure.selectOption("seen");
+  for(const key of ["prompt_timeliness","prompt_clarity"]) await page.locator(`select[name="${key}"]`).selectOption("4");
+  await exposure.selectOption("not_seen");
+  await expect(page.locator('select[name="prompt_timeliness"]')).toHaveCount(0);
+  await page.getByRole("button",{name:"Lưu câu trả lời",exact:true}).click();
+  await expect(page.getByText("Đã lưu câu trả lời.",{exact:true})).toBeVisible();
+  let saved=await call(page,"GET",record.path);
+  expect(saved.questionnaire_version).toBe("session-pilot-v2");
+  expect(saved.prompt_exposure).toBe("not_seen");expect(saved.prompt_clarity).toBeNull();
+  expect(saved.answers).toEqual(answersV1.answers);
+  await exposure.selectOption("unsure");
+  await page.getByRole("button",{name:"Lưu câu trả lời",exact:true}).click();
+  await expect(page.getByText("Đã lưu câu trả lời.",{exact:true})).toBeVisible();
+  saved=await call(page,"GET",record.path); expect(saved.prompt_exposure).toBe("unsure");expect(saved.prompt_timeliness).toBeNull();
+  await call(page,"PUT",record.path,{...saved,actual_experience:"Bản từ tab khác"});
+  await page.locator('textarea[name="actual_experience"]').fill("Bản cũ đang sửa");
+  await page.getByRole("button",{name:"Lưu câu trả lời",exact:true}).click();
+  await expect(page.getByText(/Trạng thái đã thay đổi/)).toBeVisible();
+  expect((await call(page,"GET",record.path)).actual_experience).toBe("Bản từ tab khác");
+  await page.getByRole("button",{name:"Mở lại bản đã lưu (bỏ thay đổi chưa lưu)",exact:true}).click();
+  await expect(page.locator('textarea[name="actual_experience"]')).toHaveValue("Bản từ tab khác");
+  // Simulate a committed write with a lost response. Explicit retry keeps form ETag/body.
+  await page.locator('textarea[name="expected_experience"]').fill("Chuyển PDF dễ hơn");
+  await page.route("**/api/v1"+record.path,async route=>{
+    if(route.request().method()!=="PUT") return route.continue();
+    await route.fetch(); await route.abort("failed");
+  });
+  await page.getByRole("button",{name:"Lưu câu trả lời",exact:true}).click();
+  await expect(page.getByText(/Không kết nối được máy chủ/)).toBeVisible();
+  await page.unroute("**/api/v1"+record.path);
+  await page.getByRole("button",{name:"Lưu câu trả lời",exact:true}).click();
+  await expect(page.getByText("Đã lưu câu trả lời.",{exact:true})).toBeVisible();
+  for(const width of [375,1440]) {
+    await page.setViewportSize({width,height:900});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    await page.screenshot({path:`../data/study-flow-tests/evaluation-v2-${width}.png`,fullPage:true});
+  }
+  await page.getByRole("button",{name:"Lưu câu trả lời",exact:true}).focus();
+  await expect(page.getByRole("button",{name:"Lưu câu trả lời",exact:true})).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Đã lưu câu trả lời.",{exact:true})).toBeVisible();
+});
+
+test("survey response from abandoned evaluation cannot replace another evaluation",async({page})=>{
+  await login(page);
+  const first=await seedSurvey(page,"FIRST",answersV1);
+  const second=await seedSurvey(page,"SECOND",{...answersV1,questionnaire_version:"session-pilot-v2",actual_experience:"Đúng buổi thứ hai",prompt_exposure:null});
+  await page.getByRole("button",{name:"Buổi đánh giá",exact:true}).click();
+  await page.getByLabel("Chọn buổi",{exact:true}).selectOption(first.eid);
+  let release,started;const gate=new Promise(r=>release=r);const pending=new Promise(r=>started=r);
+  await page.route("**/api/v1"+first.path,async route=>{const response=await route.fetch();started();await gate;await route.fulfill({response}).catch(()=>{});});
+  await page.getByRole("button",{name:"Xem / sửa khảo sát",exact:true}).click();await pending;
+  await page.getByRole("button",{name:"Không gian học",exact:true}).click();
+  await page.getByRole("button",{name:"Buổi đánh giá",exact:true}).click();
+  await page.getByLabel("Chọn buổi",{exact:true}).selectOption(second.eid);
+  await page.getByRole("button",{name:"Xem / sửa khảo sát",exact:true}).click();
+  await expect(page.locator('textarea[name="actual_experience"]')).toHaveValue("Đúng buổi thứ hai");
+  release();
+  await expect(page.getByText("Phiên bản: session-pilot-v2",{exact:true})).toBeVisible();
+  await expect(page.locator('textarea[name="actual_experience"]')).toHaveValue("Đúng buổi thứ hai");
+});
+
+
+test("questionnaire load failure can retry and 422 keeps unsaved form",async({page})=>{
+  await login(page);const record=await seedSurvey(page,"VALIDATION",answersV1);
+  await page.route("**/evaluation-questionnaires",r=>r.fulfill({status:503,json:{error:{message:"Catalogue unavailable"}}}));
+  await page.getByRole("button",{name:"Buổi đánh giá",exact:true}).click();
+  await expect(page.getByText("Catalogue unavailable",{exact:true})).toBeVisible();
+  await page.unroute("**/evaluation-questionnaires");
+  await page.getByRole("button",{name:"Tải lại nội dung khảo sát",exact:true}).click();
+  await page.getByLabel("Chọn buổi",{exact:true}).selectOption(record.eid);
+  await page.getByRole("button",{name:"Xem / sửa khảo sát",exact:true}).click();
+  await page.getByRole("button",{name:"Chuyển sang v2 (bản đề xuất)",exact:true}).click();
+  await page.locator('input[name="difficulty_steps"]').nth(0).check();
+  await page.locator('input[name="difficulty_steps"]').nth(1).check();
+  await page.locator('input[name="difficulty_steps"]').nth(2).check();
+  await page.locator('input[name="difficulty_steps"]').nth(3).check();
+  await page.getByRole("button",{name:"Lưu câu trả lời",exact:true}).click();
+  await expect(page.getByRole("alert")).toContainText("Kiểm tra các trường sau");
+  expect((await call(page,"GET",record.path)).questionnaire_version).toBe("session-pilot-v1");
+  await expect(page.locator('input[name="difficulty_steps"]').nth(0)).toBeChecked();
+  await page.locator('input[name="difficulty_steps"]').nth(3).uncheck();
+  await page.getByRole("button",{name:"Lưu câu trả lời",exact:true}).click();
+  await expect(page.getByText("Đã lưu câu trả lời.",{exact:true})).toBeVisible();
 });

@@ -80,3 +80,15 @@ Tạo phiên A/B trả snapshot và chuyển sang StudyPanel bằng đúng ID; m
 ## Backend khảo sát/version/consent/history — 24/11/2026
 Phần này thay mô tả “chưa có lịch sử” ở trên. Đã thêm v2 đề xuất, giữ nguyên v1, consent participation-demo-v1 (UTC server, legacy null), ETag/no-op, revision atomic và hai endpoint admin history. Model/schema/service/repository/router đi cùng migration evaluation_003 (parent 0003_session_docs_admin); không chạy migration trên DB thật.
 Hợp đồng đầy đủ, enum, nội dung cần nhóm duyệt, provenance và quy tắc xóa: [evaluation-versioning.md](evaluation-versioning.md). Catalogue JSON là nguồn nhãn chung cho API và UI; không thu nghiên cứu thật. Regression 107 backend pass, fixture migration mới/cũ integrity/FK tốt. Dashboard admin và xác nhận lại consent cũ chưa triển khai.
+
+
+## UI participant và bàn giao cuối cùng — 24/11/2026
+- EvaluationPanel tải catalogue từ server; tạo buổi có thông báo consent đầy đủ và checkbox không tick sẵn. Gửi version rõ ràng; đọc lại version/thời điểm server hoặc nguyên câu trạng thái legacy.
+- Questionnaire.jsx hiển thị version đã lưu. V1 không tự trở thành v2; nút chuyển v2 là thao tác rõ ràng, giữ bốn đáp án/SUS cũ nhưng không tự điền góp ý. Form mới dùng v2 có nhãn đề xuất chưa duyệt.
+- Exposure có bốn trạng thái gồm không trả lời; chuyển exposure bỏ điểm phụ cũ. Browser kiểm tra backend reject khi chọn quá 3 bước, giữ form chưa lưu để sửa.
+- Mở lại bản đã lưu bỏ bản nháp và GET payload/ETag từ DB. Lưu với If-Match, 409 yêu cầu mở lại trước khi sửa, không âm thầm đổi ETag rồi ghi đè. Network/lost-response cho phép bấm lưu lại; không tự retry. Catalogue lỗi có nút tải lại ngoài fieldset bị khóa. Cleanup scope và generation bỏ response của buổi đã rời.
+- Luồng A/B, cancel/retry, hai khảo sát rồi SUS và phiên thường giữ quy tắc backend. Chưa có UI admin history/dashboard hay thao tác xác nhận lại consent cũ.
+- Kết quả cuối: 107 backend pass, 7 frontend unit pass, 11 Edge browser pass; build Vite pass. Browser có v1/v2, consent legacy/mới, conditional fields/null, chưa lưu/mở lại, conflict, lost-response retry, catalogue lỗi/422, đổi buổi nhanh, toàn A/B→SUS, focus Enter và ảnh 375/1440 đã xem không tràn ngang. Không coi build là bằng chứng UI.
+- Dữ liệu test riêng; không thay DB/PDF thật, không migrate thật, không restart dịch vụ thật, không push/deploy. Code cần schema evaluation_003 trước khi dùng với DB thực; bước nâng DB thật chưa được thực hiện.
+
+Commit backend `556b01d` giữ model/service/migration/tests cùng nhau; commit UI tiếp theo giữ component/test/browser/docs. Khi hoàn tác, revert UI trước rồi backend. Git revert chỉ đổi code, không hạ schema hoặc chuyển câu trả lời v2 thành v1. Nếu môi trường đã có v2/history, không chạy lại code cũ chỉ biết v1 trên DB đó; cần kế hoạch bảo toàn/đọc dữ liệu riêng. Downgrade có dữ liệu consent/history bị chặn. Không dùng reset/amend/rebase.

@@ -8,7 +8,7 @@ export function useApiScope() {
     scope.current = c;
     return () => c.abort();
   }, []);
-  const api = useCallback(async (path, method = "GET", body, headers = {}) => {
+  const api = useCallback(async (path, method = "GET", body, headers = {}, options = {}) => {
     const c = scope.current;
     if (!c || c.signal.aborted) throw new DOMException("Aborted", "AbortError");
     const result = await request(path, {
@@ -16,6 +16,7 @@ export function useApiScope() {
       body,
       headers,
       signal: c.signal,
+      responseType: options.responseType,
     });
     if (c.signal.aborted) throw new DOMException("Aborted", "AbortError");
     return result;

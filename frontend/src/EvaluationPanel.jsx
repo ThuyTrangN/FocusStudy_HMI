@@ -1,24 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useApiScope } from "./useApiScope";
 
-const sessionQuestions = [
-  ["annoyance", "Bạn cảm thấy phiền đến mức nào?"],
-  ["helpfulness", "Bạn thấy lời nhắc hữu ích đến mức nào?"],
-  ["control", "Bạn cảm thấy có thể kiểm soát phiên học đến mức nào?"],
-  ["self_reported_focus", "Bạn tự đánh giá mức tập trung của mình thế nào?"],
-];
-const sus = [
-  "Tôi muốn sử dụng hệ thống này thường xuyên.",
-  "Tôi thấy hệ thống phức tạp quá mức cần thiết.",
-  "Tôi thấy hệ thống dễ sử dụng.",
-  "Tôi nghĩ mình cần người có chuyên môn hỗ trợ để sử dụng hệ thống.",
-  "Tôi thấy các chức năng phối hợp tốt với nhau.",
-  "Tôi thấy hệ thống có nhiều điểm thiếu nhất quán.",
-  "Tôi nghĩ đa số mọi người sẽ học cách dùng hệ thống rất nhanh.",
-  "Tôi thấy việc sử dụng hệ thống khá rườm rà.",
-  "Tôi cảm thấy tự tin khi sử dụng hệ thống.",
-  "Tôi cần học nhiều thứ trước khi có thể sử dụng hệ thống.",
-];
+import Questionnaire from "./Questionnaire";
+
 const states = {
   ready: "Chờ bắt đầu",
   running: "Đang học",
@@ -27,81 +11,6 @@ const states = {
   completed: "Đã hoàn tất",
   cancelled: "Đã hủy",
 };
-
-function Questionnaire({ final, saved, submit }) {
-  const fields = final
-    ? sus.map((question, i) => [String(i), question])
-    : sessionQuestions;
-  function send(event) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const values = fields.map(([key]) =>
-      form.get(key) === "na" ? null : Number(form.get(key)),
-    );
-    submit(
-      final
-        ? {
-            questionnaire_version: "sus-vi-pilot-v1",
-            sus_answers: values,
-            comments: form.get("comments"),
-          }
-        : {
-            questionnaire_version: "session-pilot-v1",
-            answers: Object.fromEntries(
-              fields.map(([key], i) => [key, values[i]]),
-            ),
-          },
-    );
-  }
-  return (
-    <form onSubmit={send}>
-      <h3>
-        {final ? "Khảo sát cuối buổi về toàn bộ web" : "Khảo sát sau phiên"}
-      </h3>
-      <p>
-        {final
-          ? "1 = hoàn toàn không đồng ý, 5 = hoàn toàn đồng ý."
-          : "1 = rất thấp, 5 = rất cao."}
-      </p>
-      {fields.map(([key, question], i) => (
-        <p key={key}>
-          <label>
-            {question}{" "}
-            <select
-              required
-              name={key}
-              defaultValue={
-                final
-                  ? (saved?.sus_answers[i] ?? "")
-                  : (saved?.answers[key] ??
-                    (saved && key === "helpfulness" ? "na" : ""))
-              }
-            >
-              <option value="">Chọn mức</option>
-              {[1, 2, 3, 4, 5].map((n) => (
-                <option key={n}>{n}</option>
-              ))}
-              {key === "helpfulness" && (
-                <option value="na">Chưa đủ trải nghiệm lời nhắc</option>
-              )}
-            </select>
-          </label>
-        </p>
-      ))}
-      {final && (
-        <label>
-          Nhận xét (tùy chọn){" "}
-          <textarea
-            name="comments"
-            maxLength={2000}
-            defaultValue={saved?.comments || ""}
-          />
-        </label>
-      )}
-      <button>Lưu câu trả lời</button>
-    </form>
-  );
-}
 
 export default function EvaluationPanel({ target, onOpenSession }) {
   const { api, alive } = useApiScope();
@@ -114,6 +23,8 @@ export default function EvaluationPanel({ target, onOpenSession }) {
     [form, setForm] = useState(null);
   const [documents, setDocuments] = useState([]),
     [documentId, setDocumentId] = useState("");
+  const [catalog, setCatalog] = useState(null);
+  const [fieldErrors, setFieldErrors] = useState([]);
   const [pendingCreate, setPendingCreate] = useState(null);
   const [surveyVersion, setSurveyVersion] = useState(0);
   const [sessionUnknown, setSessionUnknown] = useState(false);
@@ -126,6 +37,7 @@ export default function EvaluationPanel({ target, onOpenSession }) {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
+    setFieldErrors([]);
     notify("Đang xử lý…");
     try {
       const result = await action();
@@ -133,6 +45,7 @@ export default function EvaluationPanel({ target, onOpenSession }) {
     } catch (error) {
       if (alive() && error.name !== "AbortError") {
         notify(error.message);
+        if (error.status === 422) setFieldErrors(error.details?.issues || []);
         if (error.status === 409) {
           await refresh().catch(() => {});
           notify(
@@ -147,6 +60,7 @@ export default function EvaluationPanel({ target, onOpenSession }) {
   }
   useEffect(() => {
     run(async () => {
+      setCatalog(await api("/evaluation-questionnaires"));
       await refresh();
       if (target?.openSurvey) {
         const progress = await api("/evaluations/" + target.evaluationId);
@@ -155,11 +69,8 @@ export default function EvaluationPanel({ target, onOpenSession }) {
         );
         if (session?.status === "completed") {
           const path = "/sessions/" + session.id + "/survey";
-          setForm({
-            path,
-            final: false,
-            saved: session.surveyed ? await api(path) : null,
-          });
+          const loaded = session.surveyed ? await readSurvey(path) : { saved: null, etag: '"none"' };
+          setForm({ path, final: false, ...loaded });
         }
       }
     }, "Đã tải tiến độ buổi đánh giá.");
@@ -187,7 +98,8 @@ export default function EvaluationPanel({ target, onOpenSession }) {
       participant_code: values.get("code"),
       order: values.get("order"),
       document_codes: [values.get("d1"), values.get("d2")],
-      consent: true,
+      consent: values.get("consent") === "on",
+      consent_version: catalog.consent.version,
     };
     const attempt = pendingCreate || { body, requestId: crypto.randomUUID() };
     setPendingCreate(attempt);
@@ -212,13 +124,35 @@ export default function EvaluationPanel({ target, onOpenSession }) {
       }
     }, "Đã tạo buổi đánh giá.");
   }
+  async function readSurvey(path) {
+    const response = await api(path, "GET", undefined, {}, { responseType: "response" });
+    const saved = await response.json();
+    if (!alive()) throw new DOMException("Aborted", "AbortError");
+    return { saved, etag: response.headers.get("ETag") };
+  }
+  function reopen() {
+    const token = selection.current;
+    run(async () => {
+      let loaded;
+      try { loaded = await readSurvey(form.path); }
+      catch (e) {
+        if (e.status !== 404) throw e;
+        loaded = { saved: null, etag: '"none"' };
+      }
+      if (token !== selection.current) return false;
+      setForm({ ...form, ...loaded });
+      setFieldErrors([]);
+      setSurveyVersion(v => v + 1);
+    }, "Đã mở lại bản lưu từ máy chủ; các thay đổi chưa lưu được bỏ.");
+  }
   function openSurvey(path, exists, final = false) {
     const token = selection.current;
     run(
       async () => {
-        const saved = exists ? await api(path) : null;
+        const loaded = exists ? await readSurvey(path) : { saved: null, etag: '"none"' };
         if (token !== selection.current) return false;
-        setForm({ path, final, saved });
+        setFieldErrors([]);
+        setForm({ path, final, ...loaded });
         setSurveyVersion((v) => v + 1);
       },
       exists ? "Đã đọc câu trả lời đã lưu." : "Có thể điền khảo sát.",
@@ -232,7 +166,15 @@ export default function EvaluationPanel({ target, onOpenSession }) {
         Support.
       </p>
       <p role="status">{message}</p>
-      <fieldset disabled={busy}>
+      {!catalog && <div>
+        <p role="status">{busy ? "Đang tải nội dung câu hỏi và thông báo tham gia…" : "Chưa tải được nội dung khảo sát."}</p>
+        <button disabled={busy} onClick={() => run(async () => {
+          setCatalog(await api("/evaluation-questionnaires"));
+          await refresh();
+        }, "Đã tải nội dung khảo sát và tiến độ.")}>Tải lại nội dung khảo sát</button>
+      </div>}
+      {fieldErrors.length > 0 && <div role="alert"><p>Kiểm tra các trường sau:</p><ul>{fieldErrors.map((e,i) => <li key={i}>{catalog?.feedback_labels[e.loc?.at(-1)] || e.loc?.at(-1)}: Giá trị thiếu, vượt giới hạn hoặc không phù hợp với câu trả lời liên quan.</li>)}</ul></div>}
+      <fieldset disabled={busy || !catalog}>
         <legend>Thiết lập và tiến độ</legend>
         <details>
           <summary>Tạo buổi đánh giá</summary>
@@ -260,10 +202,8 @@ export default function EvaluationPanel({ target, onOpenSession }) {
                 <input name={key} required maxLength={64} />
               </label>
             ))}
-            <label>
-              <input required type="checkbox" /> Tôi đồng ý tham gia pilot và
-              cho phép ghi số lượt tương tác trong web.
-            </label>
+            {catalog && <div><h4>{catalog.consent.title}</h4><p>{catalog.consent.text}</p><p>Phiên bản thông báo: {catalog.consent.version}</p></div>}
+            <label><input required name="consent" type="checkbox" /> Tôi đã đọc thông báo và chủ động đồng ý tham gia thử demo theo phiên bản trên.</label>
             <button>{pendingCreate ? "Thử lại tạo buổi" : "Tạo buổi"}</button>
           </form>
         </details>
@@ -292,6 +232,9 @@ export default function EvaluationPanel({ target, onOpenSession }) {
         </button>
         {row && (
           <>
+            <p>{row.consent_version && row.consented_at
+              ? `Đã đồng ý: ${row.consent_version} · ${new Date(row.consented_at).toLocaleString("vi-VN")} (thời điểm server)`
+              : "Đã ghi đồng ý theo dữ liệu cũ; chưa ghi nhận phiên bản thông báo/thời điểm xác nhận."}</p>
             <h3>Tiến độ {row.order === "A_FIRST" ? "A → B" : "B → A"}</h3>
             <p>
               {row.pair_complete
@@ -406,15 +349,20 @@ export default function EvaluationPanel({ target, onOpenSession }) {
             )}
           </>
         )}
-        {form && (
+        {form && catalog && (<>
+          <button type="button" onClick={reopen}>Mở lại bản đã lưu (bỏ thay đổi chưa lưu)</button>
           <Questionnaire
+            catalog={catalog}
             key={form.path + "-" + surveyVersion}
             final={form.final}
             saved={form.saved}
             submit={(body) =>
               run(async () => {
-                const saved = await api(form.path, "PUT", body);
-                setForm({ ...form, saved });
+                const response = await api(form.path, "PUT", body, { "If-Match": form.etag || '"none"' }, { responseType: "response" });
+                const saved = await response.json();
+                if (!alive()) return false;
+                setFieldErrors([]);
+                setForm({ ...form, saved, etag: response.headers.get("ETag") });
                 setSurveyVersion((v) => v + 1);
                 notify("Đã lưu câu trả lời.");
                 try {
@@ -428,7 +376,7 @@ export default function EvaluationPanel({ target, onOpenSession }) {
               }, "Đã lưu câu trả lời.")
             }
           />
-        )}
+        </>)}
       </fieldset>
     </section>
   );

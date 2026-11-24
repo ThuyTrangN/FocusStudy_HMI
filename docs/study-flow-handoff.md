@@ -50,3 +50,9 @@ DB thật còn evaluation_001; muốn chạy app mới với dữ liệu thật 
 Ghi chú dữ liệu: thông tin revision evaluation_001 ở bàn giao trước là kết quả thời điểm trước, không phải xác nhận schema hiện tại. Đợt này DB thật đang được sử dụng và kho đã có PDF; không migrate, không chạy maintenance trên kho thật.
 
 Maintenance đã có CLI riêng; xem documents-maintenance.md. Nó không chạy từ UI, không tự sửa khi startup, không thay quy tắc A/B/khảo sát. Kết quả cuối và giới hạn được ghi tại implementation-status.md. Viewer vẫn dùng blob; gỡ khỏi phiên giữ thư viện, xóa toàn thư viện xử lý mọi liên kết hiện có.
+
+
+## Khảo sát mới, consent và lịch sử — 24/11/2026
+Luồng StudyPanel → Evaluation vẫn dùng đúng session/evaluation và backend pair_complete. Chỉ phần form thay đổi: bản đã lưu mở theo version thực, mới dùng v2 đề xuất; v1 chỉ nâng khi bấm nút. Bốn câu cũ/mười SUS giữ nguyên. Không áp khảo sát cho phiên thường.
+EvaluationPanel nhận catalogue authenticated từ backend, consent chủ động có version/thời điểm server. Legacy không backfill và hiển thị đúng thông tin thiếu. useApiScope bổ sung tùy chọn raw Response để đọc ETag, vẫn dùng api.js cookie/CSRF/AbortSignal chung. Reopen form GET bản DB; save If-Match chống ghi đè, no-op/retry không tạo revision thừa. Khi đổi buổi, form cũ bị bỏ; request muộn không thay bản buổi mới. Không tự thu interaction/camera.
+History hiện chỉ có API admin được require_admin bảo vệ, chưa có dashboard. Xem evaluation-versioning.md về migration evaluation_003, snapshot legacy, phạm vi cascade và đề xuất câu hỏi chưa được nhóm duyệt. Kết quả: 107 backend / 7 unit / 11 browser pass và build pass; mobile/desktop/focus đã kiểm chứng, dữ liệu thật không bị task này ghi.
