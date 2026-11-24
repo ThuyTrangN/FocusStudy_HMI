@@ -80,13 +80,25 @@ export default function DocumentsPanel({
       const usage = await api("/documents/" + doc.id + "/usage");
       if (
         !window.confirm(
-          `Xóa “${doc.filename}” khỏi thư viện? Tài liệu sẽ bị gỡ khỏi ${usage.session_count} phiên. Phiên học và khảo sát được giữ lại.`,
+          `Xóa “${doc.filename}” khỏi thư viện? Tại thời điểm kiểm tra, có ${usage.session_count} phiên dùng tài liệu. Khi xóa sẽ gỡ tất cả liên kết hiện có. Phiên học và khảo sát được giữ lại.`,
         )
       )
         return;
-      await api("/documents/" + doc.id, "DELETE");
-      await load();
-      setMessage("Đã xóa khỏi thư viện.");
+      let notice = "Đã xóa khỏi thư viện.";
+      try {
+        await api("/documents/" + doc.id, "DELETE");
+      } catch (e) {
+        if (e.details?.deletion_committed) notice = e.message;
+        else if (e.status === 404) notice = "Tài liệu không còn trong thư viện hoặc không còn khả dụng.";
+        else throw e;
+      }
+      window.dispatchEvent(new CustomEvent("focusstudy:document-deleted", { detail: doc.id }));
+      setItems((old) => old.filter((d) => d.id !== doc.id));
+      setMessage(notice);
+      try { await load(); }
+      catch (e) {
+        if (alive() && e.name !== "AbortError") setMessage(notice + " Chưa tải lại được danh sách: " + e.message);
+      }
     });
   }
   return (

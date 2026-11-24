@@ -137,9 +137,11 @@ export default function StudyPanel({
     };
     const timer = setInterval(sync, 15000);
     window.addEventListener("focus", sync);
+    window.addEventListener("focusstudy:document-deleted", sync);
     return () => {
       clearInterval(timer);
       window.removeEventListener("focus", sync);
+      window.removeEventListener("focusstudy:document-deleted", sync);
     };
   }, [sessionId, pending]);
   async function command(action, retry = false) {

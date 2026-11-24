@@ -43,3 +43,8 @@ Backend regression đã chạy với FOCUSSTUDY_DB/FOCUSSTUDY_DOCS/FOCUSSTUDY_MO
 ## Kết quả và giới hạn
 56 backend tests, 7 frontend unit tests, 6 browser tests pass. Build phải chạy lại sau thay đổi; kết quả cuối ghi implementation-status.md. Browser có keyboard Enter, focus và layout 375/1440. Native iframe PDF đã kiểm tra request/auth, mount, đổi tài liệu/cleanup và fallback; không khẳng định native PDF toolbar/rendering đồng nhất trên mọi browser. Vẫn cần viewer có kiểm soát trang/zoom và tối ưu streaming.
 DB thật còn evaluation_001; muốn chạy app mới với dữ liệu thật cần bước migration được cho phép riêng. Đợt này không sửa dữ liệu thật, không làm admin/góp ý version mới.
+
+
+## Nối tiếp PDF/xóa — 24/11/2026
+Đường backend PDF đã chuyển sang FileResponse 64 KiB và kiểm chứng Range; viewer vẫn blob toàn bộ ở client. Thư viện xác nhận số phiên tại thời điểm GET usage và xử lý deletion_committed riêng. Trang học refresh focus/15s/nút cập nhật, unmount viewer khi PDF bị xóa; không có thông báo realtime giữa tab. Xem documents-handoff.md về transaction, phục hồi và giới hạn đồng thời.
+Ghi chú dữ liệu: thông tin revision evaluation_001 ở bàn giao trước là kết quả thời điểm trước, không phải xác nhận schema hiện tại. Đợt này DB thật đang được sử dụng và kho đã có PDF; không migrate, không chạy maintenance trên kho thật.

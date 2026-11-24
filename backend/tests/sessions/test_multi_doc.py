@@ -345,3 +345,46 @@ def test_legacy_document_id_backfilled(ctx):
     docs = client.get(f"/api/v1/sessions/{sid}/documents").json()
     assert len(docs["items"]) == 1
     assert docs["items"][0]["document_id"] == did
+
+
+
+def test_library_delete_uses_current_links_and_preserves_other_data(ctx):
+    client,engine,upload_pdf,create_session=ctx
+    did=upload_pdf(); other=upload_pdf(pages=2)
+    sids=[]
+    for index,status in enumerate(('completed','cancelled','ready')):
+        sid=create_session()['id']; sids.append(sid)
+        client.put(f'/api/v1/sessions/{sid}/documents/{did}')
+        client.put(f'/api/v1/sessions/{sid}/active-document/{did}')
+        if index==0:
+            client.put(f'/api/v1/sessions/{sid}/documents/{other}')
+            assert client.get(f'/api/v1/documents/{did}/usage').json()['session_count']==1
+        with engine.begin() as conn:
+            conn.execute(text('update study_sessions set status=:status where id=:sid'),dict(status=status,sid=sid))
+    with engine.begin() as conn:
+        conn.execute(text("insert into session_surveys(session_id,payload,submitted_at) values (:sid,:payload,'2026-01-01')"),dict(sid=sids[0],payload='{"questionnaire_version":"v1","answers":{}}'))
+        before=dict(conn.execute(text('select id,state_version from study_sessions')).all())
+        survey_before=conn.execute(text('select * from session_surveys')).all()
+        accounts=conn.execute(text('select count(*) from users')).scalar()
+    assert client.delete(f'/api/v1/documents/{did}').status_code==204
+    for sid in sids:
+        snap=client.get(f'/api/v1/sessions/{sid}').json()
+        assert snap['document_id'] is None and snap['state_version']==before[sid]+1
+    with engine.connect() as conn:
+        assert conn.execute(text('select count(*) from session_documents where document_id=:did'),{'did':did}).scalar()==0
+        assert conn.execute(text('select count(*) from study_sessions')).scalar()==3
+        assert conn.execute(text('select count(*) from users')).scalar()==accounts
+        assert conn.execute(text('select * from session_surveys')).all()==survey_before
+        assert not conn.execute(text('pragma foreign_key_check')).all()
+    assert client.get(f'/api/v1/documents/{other}/file').status_code==200
+
+
+def test_detach_one_session_keeps_file_and_other_session(ctx):
+    c,engine,upload,create=ctx; did=upload(); a=create()['id']
+    c.put(f'/api/v1/sessions/{a}/documents/{did}')
+    with engine.begin() as conn:
+        conn.execute(text("update study_sessions set status='completed' where id=:sid"),{'sid':a})
+    b=create()['id']; c.put(f'/api/v1/sessions/{b}/documents/{did}')
+    assert c.delete(f'/api/v1/sessions/{b}/documents/{did}').status_code==200
+    assert c.get(f'/api/v1/documents/{did}/file').status_code==200
+    assert c.get(f'/api/v1/sessions/{a}/documents').json()['items'][0]['document_id']==did

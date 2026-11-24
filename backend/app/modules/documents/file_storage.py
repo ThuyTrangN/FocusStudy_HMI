@@ -63,3 +63,18 @@ class FileStorage:
 
     def remove(self, key):
         self.path(key).unlink(missing_ok=True)
+
+
+def move_no_replace(source, target):
+    """Never overwrite recovery evidence. Both paths must already be validated."""
+    if os.name == "nt":
+        # Windows rename fails when target exists, including an open destination.
+        source.rename(target)
+    else:
+        # POSIX rename replaces targets; reserve an exclusive hard link instead.
+        os.link(source, target, follow_symlinks=False)
+        try:
+            source.unlink()
+        except OSError:
+            target.unlink()
+            raise

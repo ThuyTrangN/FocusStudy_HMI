@@ -187,3 +187,109 @@ def test_file_disappears_before_open(env,monkeypatch):
     monkeypatch.setattr(anyio,'open_file',fail)
     r=c.get(f'/api/v1/documents/{did}/file')
     assert r.status_code==503 and 'private path' not in r.text
+
+
+def test_delete_rename_failure_rolls_back(env,monkeypatch):
+    c,e,s,a,b,detach=env; did=send(c).json()['id']
+    def fail(*args): raise PermissionError('private path')
+    monkeypatch.setattr(service,'move_no_replace',fail)
+    r=c.delete(f'/api/v1/documents/{did}')
+    assert r.status_code==409 and r.json()['error']['code']=='DOCUMENT_FILE_BUSY'
+    assert c.get(f'/api/v1/documents/{did}/file').status_code==200
+
+
+def test_delete_cleanup_reports_commit(env,monkeypatch):
+    from pathlib import Path
+    c,e,s,*_=env; did=send(c).json()['id']
+    original=Path.unlink
+    def fail(path,*args,**kwargs):
+        if str(path).endswith('.deleting'): raise PermissionError('injected')
+        return original(path,*args,**kwargs)
+    monkeypatch.setattr(Path,'unlink',fail)
+    r=c.delete(f'/api/v1/documents/{did}')
+    assert r.status_code==503 and r.json()['error']['details']['deletion_committed'] is True
+    assert c.get(f'/api/v1/documents/{did}').status_code==404
+    assert len(list(s.root.glob('*.deleting')))==1
+
+
+def test_delete_existing_trash_never_overwritten(env):
+    c,e,s,*_=env; did=send(c).json()['id']
+    main=next(s.root.glob('*.pdf')); trash=main.with_name(main.name+'.deleting')
+    trash.write_bytes(b'recovery evidence')
+    r=c.delete(f'/api/v1/documents/{did}')
+    assert r.status_code==409 and trash.read_bytes()==b'recovery evidence'
+    assert c.get(f'/api/v1/documents/{did}/file').status_code==200
+
+
+def test_delete_failed_compensation_preserves_recovery(env,monkeypatch):
+    from backend.app.core.errors import AppError
+    c,e,s,a,b,detach=env; did=send(c).json()['id']
+    original=service.move_no_replace
+    def move(source,target):
+        if str(source).endswith('.deleting'): raise PermissionError('injected restore failure')
+        original(source,target)
+    monkeypatch.setattr(service,'move_no_replace',move)
+    with Session(e) as db:
+        monkeypatch.setattr(db,'commit',lambda:(_ for _ in ()).throw(RuntimeError('injected')))
+        with pytest.raises(AppError) as error: service.delete_document(db,a,did,s,detach)
+    assert error.value.details['deletion_committed'] is False
+    assert c.get(f'/api/v1/documents/{did}').status_code==200
+    assert len(list(s.root.glob('*.deleting')))==1
+
+
+def test_large_response_reads_bounded_chunks(env,monkeypatch):
+    import anyio
+    c,e,s,*_=env; did=send(c).json()['id']
+    main=next(s.root.glob('*.pdf')); data=pdf()+b'\n%padding'+b' '*200000
+    main.write_bytes(data)
+    sizes=[]; original=anyio.AsyncFile.read
+    async def read(file,size=-1):
+        sizes.append(size)
+        assert 0<size<=65536
+        return await original(file,size)
+    monkeypatch.setattr(anyio.AsyncFile,'read',read)
+    result=c.get(f'/api/v1/documents/{did}/file')
+    assert result.content==data and len(sizes)>=4
+
+
+def test_directory_is_not_served(env):
+    c,e,s,*_=env; did=send(c).json()['id']
+    main=next(s.root.glob('*.pdf')); main.unlink(); main.mkdir()
+    assert c.get(f'/api/v1/documents/{did}/file').status_code==503
+
+
+def test_symlink_is_rejected(env,monkeypatch):
+    from pathlib import Path
+    c,e,s,*_=env; did=send(c).json()['id']; main=next(s.root.glob('*.pdf'))
+    original=Path.is_symlink
+    monkeypatch.setattr(Path,'is_symlink',lambda p: True if p==main else original(p))
+    assert c.get(f'/api/v1/documents/{did}/file').status_code==503
+
+
+def test_commit_succeeded_but_ack_failed_does_not_restore(env,monkeypatch):
+    from backend.app.core.errors import AppError
+    c,e,s,a,b,detach=env; did=send(c).json()['id']
+    with Session(e) as db:
+        commit=db.commit
+        def lost_ack(): commit(); raise RuntimeError('lost acknowledgement')
+        monkeypatch.setattr(db,'commit',lost_ack)
+        with pytest.raises(AppError) as error: service.delete_document(db,a,did,s,detach)
+    assert error.value.details['deletion_committed'] is True
+    assert c.get(f'/api/v1/documents/{did}').status_code==404
+    assert not list(s.root.glob('*.pdf')) and len(list(s.root.glob('*.deleting')))==1
+
+
+def test_rollback_restores_session_links_and_active_version(env,monkeypatch):
+    from backend.app.modules.sessions.models import SessionDocumentModel
+    c,e,s,a,b,detach=env; did=send(c).json()['id']; sid=str(uuid4())
+    with Session(e) as db:
+        db.add(StudySessionModel(id=sid,owner_id=a,document_id=did,goal='test',planned_duration_ms=1000,activity_mode='reading',condition='A',status='completed',state_version=3))
+        db.flush(); db.add(SessionDocumentModel(session_id=sid,document_id=did)); db.commit()
+    with Session(e) as db:
+        monkeypatch.setattr(db,'commit',lambda:(_ for _ in ()).throw(RuntimeError('injected')))
+        with pytest.raises(RuntimeError): service.delete_document(db,a,did,s,detach)
+    with Session(e) as db:
+        row=db.get(StudySessionModel,sid)
+        assert row.document_id==did and row.state_version==3
+        assert db.get(SessionDocumentModel,(sid,did)) is not None
+    assert c.get(f'/api/v1/documents/{did}/file').status_code==200

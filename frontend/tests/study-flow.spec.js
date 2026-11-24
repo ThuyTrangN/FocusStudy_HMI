@@ -449,3 +449,88 @@ test("rapid document and session switching suppresses late file and snapshot res
   ).toHaveCount(0);
   expect((await call(page, "GET", "/sessions")).items).toHaveLength(2);
 });
+
+
+test("library deletion confirms sampled usage, cancels safely and closes reading viewer on focus", async ({page,context}) => {
+  await login(page);
+  const sid=await ordinary(page);
+  await page.getByLabel("Chọn PDF mới").setInputFiles(fixture());
+  await page.getByRole("button",{name:"Tải lên và gắn",exact:true}).click();
+  await expect(page.getByText("Đã gắn tài liệu vào phiên. Chọn Đọc để mở.")).toBeVisible();
+  await page.getByRole("button",{name:"Đọc",exact:true}).click();
+  await expect(page.locator("iframe")).toBeVisible();
+  const doc=(await call(page,"GET","/documents")).items[0];
+  const fileUrl="/api/v1/documents/"+doc.id+"/file";
+  const full=await page.request.get(fileUrl);
+  const bytes=await full.body();
+  expect(full.status()).toBe(200);
+  const range=await page.request.get(fileUrl,{headers:{Range:"bytes=0-15"}});
+  expect(range.status()).toBe(206);
+  expect(await range.body()).toEqual(bytes.subarray(0,16));
+  expect(range.headers()["content-range"]).toBe(`bytes 0-15/${bytes.length}`);
+  expect((await page.request.get(fileUrl,{headers:{Range:"bytes=999999-"}})).status()).toBe(416);
+  const stale=await page.request.get(fileUrl,{headers:{Range:"bytes=0-15","If-Range":'"stale"'}});
+  expect(stale.status()).toBe(200); expect(await stale.body()).toEqual(bytes);
+  const library=await context.newPage(); await library.goto("/");
+  await library.getByRole("button",{name:"Thư viện PDF",exact:true}).click();
+  const remove=library.getByRole("button",{name:"Xóa khỏi thư viện",exact:true});
+  await expect(remove).toBeEnabled();
+  await library.route("**/documents/*/usage",r=>r.fulfill({status:503,json:{error:{message:"Usage unavailable"}}}));
+  await remove.click(); await expect(library.getByText("Usage unavailable")).toBeVisible();
+  expect((await call(page,"GET","/documents")).items).toHaveLength(1);
+  await library.unroute("**/documents/*/usage");
+  library.once("dialog",async d=>{expect(d.message()).toContain("1 phiên");await d.dismiss();});
+  await remove.click(); await expect(remove).toBeEnabled();
+  expect((await call(page,"GET","/documents")).items).toHaveLength(1);
+  for (const status of [403,409]) {
+    await library.route("**/api/v1/documents/*", async route => {
+      if (route.request().method() !== "DELETE") return route.continue();
+      await route.fulfill({status,json:{error:{message:`Delete blocked ${status}`}}});
+    });
+    library.once("dialog",d=>d.accept()); await remove.click();
+    await expect(library.getByText(`Delete blocked ${status}`,{exact:true})).toBeVisible();
+    expect((await call(page,"GET","/documents")).items).toHaveLength(1);
+    await library.unroute("**/api/v1/documents/*");
+  }
+  library.once("dialog",d=>d.accept());
+  await remove.focus(); await library.keyboard.press("Enter");
+  await expect(library.getByText("Đã xóa khỏi thư viện.",{exact:true})).toBeVisible();
+  await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+  await expect(page.locator("iframe")).toHaveCount(0);
+  expect((await call(page,"GET","/sessions/"+sid)).document_id).toBeNull();
+  await library.close();
+});
+
+test("committed cleanup failure is reported as deleted and pending viewer request is discarded", async ({page}) => {
+  await login(page); const sid=await ordinary(page);
+  await page.getByLabel("Chọn PDF mới").setInputFiles(fixture());
+  await page.getByRole("button",{name:"Tải lên và gắn",exact:true}).click();
+  await expect(page.getByText("Đã gắn tài liệu vào phiên. Chọn Đọc để mở.")).toBeVisible();
+  const doc=(await call(page,"GET","/documents")).items[0];
+  let release; const gate=new Promise(r=>release=r); let requested;
+  const started=new Promise(r=>requested=r);
+  await page.route("**/documents/*/file",async route=>{
+    const response=await route.fetch(); requested(); await gate;
+    await route.fulfill({response}).catch(()=>{});
+  });
+  await page.getByRole("button",{name:"Đọc",exact:true}).click(); await started;
+  await call(page,"DELETE","/documents/"+doc.id);
+  await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+  await expect(page.getByText("Đang tải PDF…",{exact:true})).toHaveCount(0);
+  release(); await expect(page.locator("iframe")).toHaveCount(0);
+  expect((await call(page,"GET","/sessions/"+sid)).document_id).toBeNull();
+  await page.unroute("**/documents/*/file");
+  await page.getByRole("button",{name:"Thư viện PDF",exact:true}).click();
+  await page.getByLabel("Chọn PDF mới").setInputFiles(fixture());
+  await page.getByRole("button",{name:"Tải lên",exact:true}).click();
+  await expect(page.getByRole("button",{name:"Xóa khỏi thư viện"})).toBeEnabled();
+  await page.route("**/api/v1/documents/*",async route=>{
+    if(route.request().method()!=="DELETE") return route.continue();
+    const actual=await route.fetch(); expect(actual.status()).toBe(204);
+    await route.fulfill({status:503,json:{error:{code:"DOCUMENT_CLEANUP_PENDING",message:"Đã xóa; file chờ dọn kho.",details:{deletion_committed:true,cleanup_pending:true}}}});
+  });
+  page.once("dialog",d=>d.accept());
+  await page.getByRole("button",{name:"Xóa khỏi thư viện"}).click();
+  await expect(page.getByText("Đã xóa; file chờ dọn kho.",{exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Xóa khỏi thư viện"})).toHaveCount(0);
+});

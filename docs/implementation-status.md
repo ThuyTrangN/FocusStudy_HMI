@@ -63,3 +63,11 @@ Thay placeholder theo từng use case sau khi có authorization, transaction và
 | LLM | Chưa tích hợp | Tạm hoãn theo quyết định người dùng |
 
 Hợp đồng mới ở contracts.md và database-design.md là đề xuất triển khai. Các chức năng nhiều PDF, viewer và admin ở bảng này vẫn đang ở bước thiết kế. Phân công đợt mở rộng chỉ giao Trang/Huy. Các nhận định về nhánh AI bên dưới giới hạn ở commit đã kiểm tra. Sau mỗi lần triển khai, cập nhật trạng thái theo test thực chạy, ghi phần còn chờ và migration head.
+
+
+## 24/11/2026 — PDF streaming và xóa/phục hồi (đợt nối tiếp)
+- Nền be1 738329d đã nằm trong Trang; tách commit nền shared-study 89d8787 sau 56 backend / 7 unit / 6 browser pass và build pass. Không đưa AGENTS.md hay dữ liệu vào commit.
+- PDF: FileResponse 64 KiB, owner/404 giữ nguyên, inline UTF-8 và private/no-store/nosniff. Range đúng byte đã thử ASGI và HTTP socket, không nâng dependency. Không dùng read_bytes trong GET production; client vẫn blob nên chưa giảm RAM trình duyệt.
+- Xóa: usage sampled + confirm, detach transaction hiện có, không overwrite .deleting, compensation kiểm tra outcome commit; UI nhận deletion_committed và refresh viewer theo snapshot. Không thay schema hay API Evaluation/admin.
+- Regression toàn backend hiện chạy 79 pass (gồm 7 test maintenance đang hoàn thiện), 1 warning deprecation AnyIO/Starlette; frontend unit 7 pass; browser toàn bộ 8 pass. Các test lỗi file/DB dùng injection, không thử phá kho thật. Kết quả chốt maintenance ghi bổ sung bên dưới.
+- Không sửa DB/PDF thật, migrate, dừng dịch vụ thật, push hoặc deploy. DB thật đang được dùng; không khẳng định hash/schema hiện tại giống backup cũ.
