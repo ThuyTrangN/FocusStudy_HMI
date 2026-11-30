@@ -7,6 +7,7 @@ Activity = Literal["reading", "exercise", "watching"]
 Condition = Literal["A", "B"]
 Status = Literal["ready", "running", "paused", "break", "completed", "cancelled"]
 
+
 class CreateSession(Model):
     goal: str
     planned_duration_ms: PositiveInt
@@ -15,9 +16,11 @@ class CreateSession(Model):
     document_id: UUID | None = None
     evaluation_id: UUID | None = None
 
+
 class Capabilities(Model):
     head: bool
     gaze: bool
+
 
 class SupportState(Model):
     enabled: bool
@@ -26,6 +29,7 @@ class SupportState(Model):
     snooze_until: UTC | None = None
     downward_until: UTC | None = None
     outside_until: UTC | None = None
+
 
 class SessionSnapshot(CreateSession):
     id: UUID
@@ -37,5 +41,19 @@ class SessionSnapshot(CreateSession):
     server_time: UTC
     support: SupportState
 
+
 class DocumentCommand(Command):
     document_id: UUID | None
+
+
+class SessionDocumentItem(Model):
+    """A PDF linked to a session."""
+    document_id: UUID
+    linked_at: UTC
+
+
+class SessionDocumentList(Model):
+    """Response for GET /sessions/{sid}/documents."""
+    items: list[SessionDocumentItem]
+    active_document_id: UUID | None
+    state_version: NonNegativeInt

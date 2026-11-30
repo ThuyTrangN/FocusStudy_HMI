@@ -1,13 +1,13 @@
 """Create support prompt, feedback, rating and state tables.
 
 Revision ID: 20261121_01
-Revises:
+Revises: evaluation_003
 """
 from alembic import op
 import sqlalchemy as sa
 
 revision = "20261121_01"
-down_revision = None
+down_revision = "evaluation_003"
 branch_labels = None
 depends_on = None
 
@@ -16,7 +16,7 @@ def upgrade() -> None:
     op.create_table(
         "prompts",
         sa.Column("id", sa.String(36), primary_key=True),
-        sa.Column("session_id", sa.String(36), nullable=False),
+        sa.Column("session_id", sa.String(36), sa.ForeignKey("study_sessions.id", ondelete="CASCADE"), nullable=False),
         sa.Column("kind", sa.String(40), nullable=False),
         sa.Column("reason", sa.String(80), nullable=False),
         sa.Column("message_key", sa.String(120), nullable=False),
@@ -55,21 +55,8 @@ def upgrade() -> None:
         sa.CheckConstraint("helpful IN (0,1)", name="ck_rating_helpful"),
     )
     op.create_index("ix_ratings_prompt_id", "ratings", ["prompt_id"], unique=True)
-    op.create_table(
-        "support_states",
-        sa.Column("session_id", sa.String(36), primary_key=True),
-        sa.Column("enabled", sa.Boolean(), nullable=False),
-        sa.Column("cooldown_until", sa.String(40)),
-        sa.Column("snooze_until", sa.String(40)),
-        sa.Column("downward_until", sa.String(40)),
-        sa.Column("outside_until", sa.String(40)),
-        sa.Column("updated_at", sa.String(40), nullable=False),
-        sa.CheckConstraint("enabled IN (0,1)", name="ck_support_enabled"),
-    )
-
 
 def downgrade() -> None:
-    op.drop_table("support_states")
     op.drop_index("ix_ratings_prompt_id", table_name="ratings")
     op.drop_table("ratings")
     op.drop_index("ix_feedbacks_prompt_id", table_name="feedbacks")

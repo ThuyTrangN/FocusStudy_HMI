@@ -20,8 +20,11 @@ def iso(value: datetime | None) -> str | None:
     return value.astimezone(timezone.utc).isoformat() if value else None
 
 
-def dt(value: str | None) -> datetime | None:
-    return datetime.fromisoformat(value) if value else None
+def dt(value: str | datetime | None) -> datetime | None:
+    result = datetime.fromisoformat(value) if isinstance(value, str) else value
+    if result is not None and result.tzinfo is None:
+        result = result.replace(tzinfo=timezone.utc)
+    return result
 
 
 class SupportService:
@@ -32,14 +35,14 @@ class SupportService:
     def state(self, sid: UUID) -> SupportStateRow:
         row = self.db.get(SupportStateRow, str(sid))
         if row is None:
-            row = SupportStateRow(session_id=str(sid), enabled=True, updated_at=iso(utcnow()))
+            row = SupportStateRow(session_id=str(sid), enabled=True, updated_at=utcnow())
             self.db.add(row)
             self.db.flush()
         return row
 
     def toggle(self, sid: UUID, enabled: bool) -> SupportStateRow:
         row = self.state(sid)
-        row.enabled, row.updated_at = enabled, iso(utcnow())
+        row.enabled, row.updated_at = enabled, utcnow()
         if not enabled:
             for prompt in self.db.scalars(select(PromptRow).where(
                 PromptRow.session_id == str(sid), PromptRow.status.in_(["pending", "shown"])
@@ -98,12 +101,12 @@ class SupportService:
         effects: dict = {"choice": choice}
         support = self.state(sid)
         if choice == "take_break":
-            support.cooldown_until = iso(now + self.cooldown)
-            effects.update({"session_action": "take_break", "cooldown_until": support.cooldown_until,
+            support.cooldown_until = now + self.cooldown
+            effects.update({"session_action": "take_break", "cooldown_until": iso(support.cooldown_until),
                             "session_update": "pending_session_service_integration"})
         elif choice == "snooze":
-            support.snooze_until = iso(now + self.cooldown)
-            effects["snooze_until"] = support.snooze_until
+            support.snooze_until = now + self.cooldown
+            effects["snooze_until"] = iso(support.snooze_until)
         prompt.status, prompt.closed_at = "answered", iso(now)
         row = FeedbackRow(prompt_id=prompt.id, event_id=str(event_id), choice=choice,
                           effects_json=effects, created_at=iso(now))

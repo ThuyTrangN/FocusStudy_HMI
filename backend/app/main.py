@@ -1,9 +1,15 @@
+"""FocusStudy Backend Application Entrypoint.
+
+Configures FastAPI lifespan, database engine, error handlers, and includes
+all modular REST and WebSocket routers under /api/v1 prefix.
+"""
+
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, APIRouter
+from fastapi import APIRouter, FastAPI
 from .core.config import Settings
+from .core.contracts import Model
 from .core.database import open_engine
 from .core.errors import install_errors
-from .core.contracts import Model
 from .modules.auth.router import router as auth
 from .modules.sessions.router import router as sessions
 from .modules.documents.router import router as documents
@@ -13,12 +19,21 @@ from .modules.calibration.router import router as calibration
 from .modules.support.router import router as support
 from .modules.reports.router import router as reports
 from .modules.evaluation.router import router as evaluation
+from .modules.evaluation.admin_router import router as admin_evaluation
 from .realtime.endpoint import router as realtime
 
+
 @asynccontextmanager
-async def lifespan(app):
+async def lifespan(app: FastAPI):
+    """Manage application startup and shutdown lifecycle."""
     settings = Settings.load()
     settings.docs.mkdir(parents=True, exist_ok=True)
+    try:
+        settings.models.mkdir(parents=True, exist_ok=True)
+    except Exception:
+        # Ignore if models directory is mounted read-only
+        pass
+
     app.state.settings = settings
     app.state.engine = open_engine(settings.db)
     app.state.vision_service, app.state.models_status = vision_service.initialize(settings)
@@ -28,18 +43,45 @@ async def lifespan(app):
         vision_service.close()
         app.state.engine.dispose()
 
-app = FastAPI(title="FocusStudy", version="0.1.0", lifespan=lifespan,
-              description="Business routes describe target contracts and currently return 501.")
+
+app = FastAPI(
+    title="FocusStudy",
+    version="0.1.0",
+    lifespan=lifespan,
+    description="FocusStudy HMI Backend API and Realtime Stream Service.",
+)
+
+# Install standard error handlers and request ID tracing
 install_errors(app)
+
 api = APIRouter(prefix="/api/v1")
 
+
 class Health(Model):
+    """Liveness probe response."""
+
     status: str
+
 
 @api.get("/health", tags=["system"])
 def health() -> Health:
+    """Service liveness probe endpoint."""
     return Health(status="ok")
 
-for router in (auth, sessions, documents, calibration, vision, support, reports, evaluation, realtime):
+
+# Register all sub-routers
+for router in (
+    auth,
+    sessions,
+    documents,
+    calibration,
+    vision,
+    support,
+    reports,
+    evaluation,
+    admin_evaluation,
+    realtime,
+):
     api.include_router(router)
+
 app.include_router(api)
