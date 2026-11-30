@@ -6,5 +6,6 @@ torch>=2.2,<3
 torchvision>=0.17,<1
 numpy>=1.26,<3
 opencv-python>=4.9,<5
+mediapipe==1.2.3
 # The official L2CS package is installed from its source repository:
 # python -m pip install git+https://github.com/Ahmednull/L2CS-Net.git@<PINNED_COMMIT>

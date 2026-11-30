@@ -6,17 +6,22 @@ gaze inference on the same matched face/frame as the head-pose adapter.
 from __future__ import annotations
 
 from pathlib import Path
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 import numpy as np
 
-from .schemas import Branch
+from .schemas import Branch, Head
 
 
 class FaceContext(Protocol):
-    face_count: int
-    matched: bool
-    box_xyxy: tuple[int, int, int, int]
+    """Structural view of Linh's FaceContext / HeadObservation contract."""
+    bbox_xyxy: tuple[int, int, int, int]
+
+
+class HeadObservationLike(Protocol):
+    face_count: int | None
+    face_context: FaceContext | None
 
 
 class Predictor(Protocol):
@@ -60,25 +65,34 @@ class L2CSGazeAdapter:
         model.to(torch.device(device)).eval()
         return cls(_OfficialCropPredictor(model, torch, device), checkpoint)
 
-    def predict(self, frame_bgr: np.ndarray, face_context: FaceContext) -> Branch:
-        if face_context.face_count <= 0:
+    def predict(self, frame_rgb: np.ndarray, observation: HeadObservationLike) -> Branch:
+        """Predict from the RGB frame and Linh's observation for that same frame."""
+        count = getattr(observation, "face_count", None)
+        context = getattr(observation, "face_context", None)
+        if count is None:
+            return invalid("model_error")
+        if count <= 0:
             return invalid("no_face")
-        if face_context.face_count != 1:
+        if count != 1:
             return invalid("multiple_faces")
-        if not face_context.matched:
+        if context is None:
             return invalid("unmatched_face")
-        if not isinstance(frame_bgr, np.ndarray) or frame_bgr.ndim != 3 or frame_bgr.shape[2] != 3:
+        if not isinstance(frame_rgb, np.ndarray) or frame_rgb.ndim != 3 or frame_rgb.shape[2] != 3:
             return invalid("model_error")
 
-        h, w = frame_bgr.shape[:2]
-        x1, y1, x2, y2 = (int(v) for v in face_context.box_xyxy)
+        h, w = frame_rgb.shape[:2]
+        # Linh's frame_context.FaceContext names the field bbox_xyxy.
+        box = getattr(context, "bbox_xyxy", getattr(context, "box_xyxy", None))
+        if box is None or len(box) != 4:
+            return invalid("unmatched_face")
+        x1, y1, x2, y2 = (int(v) for v in box)
         x1, x2 = max(0, x1), min(w, x2)
         y1, y2 = max(0, y1), min(h, y2)
         if x2 <= x1 or y2 <= y1:
             return invalid("model_error")
 
-        # OpenCV frames are BGR; L2CS pipeline training/inference expects RGB.
-        rgb_face = np.ascontiguousarray(frame_bgr[y1:y2, x1:x2, ::-1])
+        # FaceLandmarker service contract is RGB; preserve original orientation/color.
+        rgb_face = np.ascontiguousarray(frame_rgb[y1:y2, x1:x2])
         try:
             yaw, pitch = self.predictor.predict(rgb_face)
             yaw, pitch = float(yaw), float(pitch)
@@ -87,6 +101,35 @@ class L2CSGazeAdapter:
             return Branch(valid=True, calibrated=False, reasons=[], yaw_deg=yaw, pitch_deg=pitch)
         except Exception:
             return invalid("model_error")
+
+
+@dataclass(frozen=True)
+class HeadGazeObservation:
+    """Both model results from a single original, unmirrored RGB frame."""
+    head: Head
+    gaze: Branch
+    face_count: int | None
+    face_context: FaceContext | None
+
+
+class L2CSVisionAdapter:
+    """Run FaceLandmarker once, then L2CS on its matched face crop.
+
+    This small coordinator can be used before the shared VisionService is
+    updated. It does not open/read the camera and owns neither adapter.
+    """
+    def __init__(self, head_adapter: Any, gaze_adapter: L2CSGazeAdapter):
+        self.head_adapter, self.gaze_adapter = head_adapter, gaze_adapter
+
+    def process_frame(self, frame_rgb: np.ndarray) -> HeadGazeObservation:
+        head_observation = self.head_adapter.observe(frame_rgb)
+        gaze = self.gaze_adapter.predict(frame_rgb, head_observation)
+        return HeadGazeObservation(
+            head=head_observation.head,
+            gaze=gaze,
+            face_count=head_observation.face_count,
+            face_context=head_observation.face_context,
+        )
 
 
 class _OfficialCropPredictor:
