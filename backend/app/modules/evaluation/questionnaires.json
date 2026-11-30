@@ -1,0 +1,129 @@
+{
+  "status": "proposal_not_approved_for_research",
+  "session_versions": [
+    "session-pilot-v1",
+    "session-pilot-v2"
+  ],
+  "final_versions": [
+    "sus-vi-pilot-v1",
+    "sus-vi-pilot-v2"
+  ],
+  "session_questions": [
+    [
+      "annoyance",
+      "Bạn cảm thấy phiền đến mức nào?"
+    ],
+    [
+      "helpfulness",
+      "Bạn thấy lời nhắc hữu ích đến mức nào?"
+    ],
+    [
+      "control",
+      "Bạn cảm thấy có thể kiểm soát phiên học đến mức nào?"
+    ],
+    [
+      "self_reported_focus",
+      "Bạn tự đánh giá mức tập trung của mình thế nào?"
+    ]
+  ],
+  "sus_questions": [
+    "Tôi muốn sử dụng hệ thống này thường xuyên.",
+    "Tôi thấy hệ thống phức tạp quá mức cần thiết.",
+    "Tôi thấy hệ thống dễ sử dụng.",
+    "Tôi nghĩ mình cần người có chuyên môn hỗ trợ để sử dụng hệ thống.",
+    "Tôi thấy các chức năng phối hợp tốt với nhau.",
+    "Tôi thấy hệ thống có nhiều điểm thiếu nhất quán.",
+    "Tôi nghĩ đa số mọi người sẽ học cách dùng hệ thống rất nhanh.",
+    "Tôi thấy việc sử dụng hệ thống khá rườm rà.",
+    "Tôi cảm thấy tự tin khi sử dụng hệ thống.",
+    "Tôi cần học nhiều thứ trước khi có thể sử dụng hệ thống."
+  ],
+  "difficulty_steps": [
+    [
+      "login",
+      "Đăng nhập"
+    ],
+    [
+      "open_session",
+      "Mở hoặc tạo phiên"
+    ],
+    [
+      "choose_pdf",
+      "Chọn hoặc gắn PDF"
+    ],
+    [
+      "read_pdf",
+      "Đọc PDF"
+    ],
+    [
+      "session_controls",
+      "Điều khiển phiên"
+    ],
+    [
+      "survey",
+      "Điền khảo sát"
+    ],
+    [
+      "other",
+      "Bước khác"
+    ]
+  ],
+  "improvement_priority": [
+    [
+      "pdf",
+      "Đọc và quản lý PDF"
+    ],
+    [
+      "navigation",
+      "Điều hướng"
+    ],
+    [
+      "session_controls",
+      "Điều khiển phiên"
+    ],
+    [
+      "prompts",
+      "Lời nhắc"
+    ],
+    [
+      "surveys",
+      "Khảo sát"
+    ],
+    [
+      "performance",
+      "Tốc độ và độ ổn định"
+    ],
+    [
+      "other",
+      "Khác"
+    ]
+  ],
+  "prompt_exposure": [
+    [
+      "seen",
+      "Đã thấy"
+    ],
+    [
+      "not_seen",
+      "Chưa thấy"
+    ],
+    [
+      "unsure",
+      "Không rõ"
+    ]
+  ],
+  "feedback_labels": {
+    "difficulty_steps": "Bước gặp khó khăn (tối đa 3; bỏ chọn nếu không trả lời)",
+    "actual_experience": "Trải nghiệm thực tế",
+    "expected_experience": "Trải nghiệm mong đợi",
+    "prompt_exposure": "Bạn đã thấy lời nhắc trong phiên này chưa?",
+    "prompt_timeliness": "Lời nhắc xuất hiện đúng lúc đến mức nào?",
+    "prompt_clarity": "Lời nhắc rõ ràng đến mức nào?",
+    "improvement_priority": "Ưu tiên cải thiện demo (tối đa 3; bỏ chọn nếu không trả lời)"
+  },
+  "consent": {
+    "version": "participation-demo-v1",
+    "title": "Thông báo tham gia thử demo — đề xuất cần nhóm duyệt",
+    "text": "Buổi thử nhằm đánh giá trải nghiệm và cải thiện demo FocusStudy. Nếu bạn đồng ý, hệ thống lưu mã người tham gia, thứ tự A/B, thông tin phiên học, câu trả lời khảo sát và lịch sử sửa từ khi chức năng này được triển khai. Quản trị viên có quyền xem dữ liệu thử nghiệm này để tổng hợp góp ý. Nếu bộ đếm tương tác được bật trong bước triển khai riêng, phạm vi gồm số lượt click, cuộn và phím trong web, không gồm nội dung bạn gõ. Hiện giao diện chưa tự thu các số đếm này. Đồng ý tham gia không cấp quyền camera, micro hoặc theo dõi ngoài web. Đây là thông báo thử demo, chưa được nhóm duyệt để thu dữ liệu nghiên cứu chính thức."
+  }
+}
