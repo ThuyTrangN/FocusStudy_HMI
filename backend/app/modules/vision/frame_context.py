@@ -24,6 +24,7 @@ class HeadObservation:
     head: Head
     face_count: int | None
     face_context: FaceContext | None
+    eyes_visible: bool | None = None
 
     def __post_init__(self):
         if self.face_count is not None and (type(self.face_count) is not int or self.face_count < 0):

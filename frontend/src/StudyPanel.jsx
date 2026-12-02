@@ -12,6 +12,7 @@ import {
 import DocumentsPanel from "./DocumentsPanel";
 import PdfViewer from "./PdfViewer";
 import { useInteractionTracking } from "./useInteractionTracking";
+import WebcamSupport from "./WebcamSupport";
 export default function StudyPanel({
   sessionId,
   onOpen,
@@ -380,6 +381,7 @@ export default function StudyPanel({
             </p>
           )}
           <p className="muted" aria-label="Trạng thái thu tương tác">{tracking.message} Thao tác bên trong trình đọc PDF hoặc tab riêng không được trang này quan sát đầy đủ.</p>
+          <WebcamSupport api={api} snapshot={snapshot} onSnapshot={accept} />
           <div className="study-grid">
             <div>
               <section className="card">

@@ -1,4 +1,6 @@
-"""Create support prompt, feedback, rating and state tables.
+"""Create support prompt, feedback and rating tables.
+
+The shared support_states table is created by the initial core migration.
 
 Revision ID: 20261121_01
 Revises: evaluation_003

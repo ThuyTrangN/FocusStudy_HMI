@@ -77,36 +77,43 @@ _gaze_adapter = None
 
 
 def initialize(settings) -> tuple[VisionService | None, ModelsStatus]:
-    """Load models independently; backend remains available if an asset is absent."""
+    """Load the paired model pipeline only when both local assets are present."""
     global _service, _status, _head_adapter, _gaze_adapter
     _service = _head_adapter = _gaze_adapter = None
+    head_path = settings.models / "face_landmarker.task"
+    backend_model_path = Path("backend/models/face_landmarker.task")
+    if not head_path.is_file() and backend_model_path.is_file():
+        head_path = backend_model_path
+    gaze_path = settings.models / "L2CSNet_gaze360.pkl"
+    if not head_path.is_file() or not gaze_path.is_file():
+        head_reason = "asset_missing: " + str(head_path) if not head_path.is_file() else "paired_pipeline_unavailable"
+        gaze_reason = "asset_missing: " + str(gaze_path) if not gaze_path.is_file() else "paired_pipeline_unavailable"
+        _status = ModelsStatus(
+            head=Readiness(ready=False, reason=head_reason),
+            gaze=Readiness(ready=False, reason=gaze_reason),
+        )
+        return None, _status
+
     head = gaze = None
     try:
         from .head_adapter import MediaPipeHeadAdapter
-        head_path = settings.models / "face_landmarker.task"
-        backend_model_path = Path("backend/models/face_landmarker.task")
-        if not head_path.is_file() and backend_model_path.is_file():
-            head_path = backend_model_path
+        from .gaze_adapter import L2CSGazeAdapter, L2CSVisionAdapter
         head = MediaPipeHeadAdapter(head_path)
-        _head_adapter = head
-        head_reason = "ready"
-    except Exception as exc:
-        head_reason = "model_unavailable: " + str(exc)
-    try:
-        from .gaze_adapter import L2CSGazeAdapter
-        gaze = L2CSGazeAdapter.from_l2cs(settings.models / "L2CSNet_gaze360.pkl", device="cpu")
-        _gaze_adapter = gaze
-        gaze_reason = "ready"
-    except Exception as exc:
-        gaze_reason = "model_unavailable: " + str(exc)
-
-    _service = None
-    if head is not None and gaze is not None:
-        from .gaze_adapter import L2CSVisionAdapter
+        gaze = L2CSGazeAdapter.from_l2cs(gaze_path, device="cpu")
+        _head_adapter, _gaze_adapter = head, gaze
         _service = VisionService(L2CSVisionAdapter(head, gaze))
+        head_reason = gaze_reason = "ready"
+    except Exception as exc:
+        if head is not None:
+            try:
+                head.close()
+            except Exception:
+                pass
+        _head_adapter = _gaze_adapter = _service = None
+        head_reason = gaze_reason = "model_unavailable: " + str(exc)
     _status = ModelsStatus(
-        head=Readiness(ready=head is not None, reason=head_reason),
-        gaze=Readiness(ready=gaze is not None, reason=gaze_reason),
+        head=Readiness(ready=_service is not None, reason=head_reason),
+        gaze=Readiness(ready=_service is not None, reason=gaze_reason),
     )
     return _service, _status
 

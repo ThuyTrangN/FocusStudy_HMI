@@ -69,7 +69,9 @@ def build_snapshot(
     """Build a complete SessionSnapshot adhering to contracts and calculating live durations."""
     active_ms, paused_ms, break_ms = compute_durations(intervals, now)
 
-    capabilities = Capabilities(head=False, gaze=False)
+    from ..vision.service import status as vision_status
+    readiness = vision_status()
+    capabilities = Capabilities(head=readiness.head.ready, gaze=readiness.gaze.ready)
 
     def to_utc(dt: datetime | None) -> datetime | None:
         if dt is not None and dt.tzinfo is None:
@@ -143,7 +145,9 @@ def create(body: CreateSession, user: UserModel, db: Session) -> SessionSnapshot
     if body.document_id:
         repo.link_document(session_id, str(body.document_id), now)
 
-    support_enabled = 1 if body.condition == "B" else 0
+    # A/B controls contextual adaptation only; both conditions can receive
+    # the same baseline support prompts.
+    support_enabled = 1
     support_record = repo.get_or_create_support_state(session_id, enabled=support_enabled)
 
     db.commit()

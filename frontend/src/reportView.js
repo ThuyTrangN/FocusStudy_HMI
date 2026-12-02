@@ -14,6 +14,13 @@ export const statuses = {
   cancelled: "Đã hủy",
 };
 export const eventNames = {
+  support_prompt_sent: "Đã gửi nhắc học",
+  support_prompt_shown: "Đã hiển thị nhắc học",
+  support_feedback_return_to_study: "Người học chọn quay lại học",
+  support_feedback_taking_notes: "Người học cho biết đang ghi chú",
+  support_feedback_studying_elsewhere: "Người học cho biết đang học ở nơi khác",
+  support_feedback_snooze: "Người học tạm hoãn nhắc nhở",
+  support_feedback_take_break: "Người học bắt đầu nghỉ giải lao",
   session_active: "Bắt đầu hoặc tiếp tục học",
   session_paused: "Tạm dừng",
   session_break: "Bắt đầu nghỉ",
@@ -23,6 +30,7 @@ export const eventNames = {
   head_turned: "Ghi nhận đầu quay sang bên",
   looking_down: "Ghi nhận hướng nhìn xuống",
   gaze_away: "Ghi nhận hướng nhìn lệch",
+  no_face: "Không nhận diện thấy khuôn mặt trong khung hình",
 };
 export const feedbackNames = {
   return_to_study: "Quay lại học",
@@ -49,7 +57,7 @@ export function reportMessages(r) {
   if (r.availability.coverage !== "available")
     messages.push({
       kind: "notice",
-      text: "Dữ liệu quan sát chưa khả dụng cho báo cáo này.",
+      text: "Chưa thống kê thời lượng camera và độ phủ tín hiệu đầu/mắt; các dấu hiệu đủ ngưỡng được ghi ở mục bên dưới.",
     });
   else
     messages.push({

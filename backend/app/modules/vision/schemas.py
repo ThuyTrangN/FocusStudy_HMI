@@ -6,7 +6,7 @@ from ...core.contracts import UTC, Model
 class Branch(Model):
     valid: bool
     calibrated: bool
-    reasons: list[Literal["no_face","multiple_faces","unmatched_face","model_error","non_finite","stale","uncalibrated","outside_verified_posture"]]
+    reasons: list[Literal["no_face","multiple_faces","unmatched_face","eyes_unavailable","model_error","non_finite","stale","uncalibrated","outside_verified_posture"]]
     yaw_deg: FiniteFloat | None
     pitch_deg: FiniteFloat | None
 

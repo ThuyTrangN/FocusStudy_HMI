@@ -29,7 +29,7 @@ def dt(value: str | datetime | None) -> datetime | None:
 
 class SupportService:
     """Standalone DB-backed support operations; commit/rollback stays with caller."""
-    def __init__(self, db: Session, *, cooldown: timedelta = timedelta(minutes=1), ttl: timedelta = timedelta(seconds=30)):
+    def __init__(self, db: Session, *, cooldown: timedelta = timedelta(minutes=1), ttl: timedelta = timedelta(seconds=15)):
         self.db, self.cooldown, self.ttl = db, cooldown, ttl
 
     def state(self, sid: UUID) -> SupportStateRow:
@@ -58,14 +58,17 @@ class SupportService:
         support = self.state(sid)
         if not support.enabled:
             return None
-        if any(dt(x) and dt(x) > now for x in (support.cooldown_until, support.snooze_until,
-                                                 support.downward_until, support.outside_until)):
+        if any(dt(x) and dt(x) > now for x in (support.cooldown_until, support.snooze_until)):
+            return None
+        if reason == "looking_down" and dt(support.downward_until) and dt(support.downward_until) > now:
+            return None
+        if reason == "gaze_away" and dt(support.outside_until) and dt(support.outside_until) > now:
             return None
         existing = self.db.scalar(select(PromptRow).where(
             PromptRow.session_id == str(sid), PromptRow.status.in_(["pending", "shown"])
         ))
         if existing:
-            return existing
+            return None
         row = PromptRow(session_id=str(sid), kind=kind, reason=reason, message_key=message_key,
                         choices_json=choices, status="pending", eligible_at=iso(now),
                         expires_at=iso(now + self.ttl), policy_version="1")
@@ -80,13 +83,16 @@ class SupportService:
         if row.status == "pending" and dt(row.expires_at) > now:
             row.status, row.sent_at, row.shown_at = "shown", iso(now), iso(now)
             row.shown_client_at = iso(client_at)
+            state = self.state(sid)
+            state.cooldown_until = now + self.cooldown
+            state.updated_at = now
         elif row.status == "pending":
             row.status, row.closed_at = "expired", iso(now)
         self.db.flush()
         return row
 
     def feedback(self, sid: UUID, pid: UUID, choice: Choice, event_id: UUID,
-                 now: datetime | None = None) -> tuple[FeedbackRow, bool]:
+                 *, condition: str = "A", now: datetime | None = None) -> tuple[FeedbackRow, bool]:
         now = now or utcnow()
         prompt = self._prompt(sid, pid)
         old = self.db.scalar(select(FeedbackRow).where(FeedbackRow.prompt_id == prompt.id))
@@ -103,10 +109,17 @@ class SupportService:
         if choice == "take_break":
             support.cooldown_until = now + self.cooldown
             effects.update({"session_action": "take_break", "cooldown_until": iso(support.cooldown_until),
-                            "session_update": "pending_session_service_integration"})
+                            "close_camera": True})
         elif choice == "snooze":
-            support.snooze_until = now + self.cooldown
+            support.snooze_until = now + timedelta(minutes=3)
             effects["snooze_until"] = iso(support.snooze_until)
+        elif choice == "studying_elsewhere":
+            support.snooze_until = now + timedelta(minutes=5)
+            effects.update({"snooze_until": iso(support.snooze_until), "close_camera": True})
+        elif choice == "taking_notes" and condition == "B":
+            support.downward_until = now + timedelta(minutes=3)
+            effects["downward_suppressed_until"] = iso(support.downward_until)
+        support.updated_at = now
         prompt.status, prompt.closed_at = "answered", iso(now)
         row = FeedbackRow(prompt_id=prompt.id, event_id=str(event_id), choice=choice,
                           effects_json=effects, created_at=iso(now))
@@ -117,6 +130,8 @@ class SupportService:
     def rate(self, sid: UUID, pid: UUID, helpful: bool, now: datetime | None = None) -> RatingRow:
         now = now or utcnow()
         prompt = self._prompt(sid, pid)
+        if prompt.shown_at is None:
+            raise ValueError("prompt must be shown before it can be rated")
         row = self.db.scalar(select(RatingRow).where(RatingRow.prompt_id == prompt.id))
         if row is None:
             row = RatingRow(prompt_id=prompt.id, helpful=helpful, created_at=iso(now), updated_at=iso(now))

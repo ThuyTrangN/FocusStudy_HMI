@@ -22,8 +22,6 @@ class DefaultPolicy:
             return PolicyDecision(action="ignore", reason="disabled", event_ids=[], suppressed=True, cooldown_active=False)
         if context.status not in ("running",):
             return PolicyDecision(action="ignore", reason="session_not_running", event_ids=[], suppressed=True, cooldown_active=False)
-        if context.condition == "A":
-            return PolicyDecision(action="ignore", reason="condition_a_control", event_ids=[], suppressed=True, cooldown_active=False)
         now = datetime.fromtimestamp(now_ms / 1000, tz=timezone.utc)
         until = context.support.cooldown_until
         if until is not None and until > now:
@@ -36,7 +34,11 @@ class DefaultPolicy:
     def apply_feedback(self, context: SessionSnapshot, choice: Choice, now_ms: int) -> dict[str, JsonValue]:
         now = datetime.fromtimestamp(now_ms / 1000, tz=timezone.utc)
         if choice == "take_break":
-            return {"session_status": "break", "cooldown_until": (now + timedelta(milliseconds=self.cooldown_ms)).isoformat()}
+            return {"session_status": "break", "cooldown_until": (now + timedelta(milliseconds=self.cooldown_ms)).isoformat(), "close_camera": True}
         if choice == "snooze":
-            return {"snooze_until": (now + timedelta(milliseconds=self.cooldown_ms)).isoformat()}
+            return {"snooze_until": (now + timedelta(minutes=3)).isoformat()}
+        if choice == "studying_elsewhere":
+            return {"snooze_until": (now + timedelta(minutes=5)).isoformat(), "close_camera": True}
+        if choice == "taking_notes" and context.condition == "B":
+            return {"downward_suppressed_until": (now + timedelta(minutes=3)).isoformat()}
         return {"session_status": context.status, "acknowledged": True}

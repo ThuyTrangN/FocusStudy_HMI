@@ -22,6 +22,7 @@ class FaceContext(Protocol):
 class HeadObservationLike(Protocol):
     face_count: int | None
     face_context: FaceContext | None
+    eyes_visible: bool | None
 
 
 class Predictor(Protocol):
@@ -75,6 +76,8 @@ class L2CSGazeAdapter:
             return invalid("no_face")
         if count != 1:
             return invalid("multiple_faces")
+        if getattr(observation, "eyes_visible", None) is False:
+            return invalid("eyes_unavailable")
         if context is None:
             return invalid("unmatched_face")
         if not isinstance(frame_rgb, np.ndarray) or frame_rgb.ndim != 3 or frame_rgb.shape[2] != 3:

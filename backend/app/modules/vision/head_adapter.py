@@ -122,6 +122,26 @@ class MediaPipeHeadAdapter:
         except (AttributeError, TypeError, ValueError, OverflowError):
             return None
 
+    @staticmethod
+    def _eyes_visible(landmarks) -> bool | None:
+        """Conservative blink/closed-eye check from the FaceLandmarker mesh."""
+        try:
+            # Eye corner and upper/lower eyelid landmarks from Face Mesh.
+            pairs = ((33, 133, 159, 145), (362, 263, 386, 374))
+            ratios = []
+            for left, right, upper, lower in pairs:
+                a, b, u, d = (landmarks[i] for i in (left, right, upper, lower))
+                width = math.hypot(float(a.x) - float(b.x), float(a.y) - float(b.y))
+                aperture = math.hypot(float(u.x) - float(d.x), float(u.y) - float(d.y))
+                if not all(math.isfinite(v) for v in (width, aperture)) or width <= 1e-6:
+                    return None
+                ratios.append(aperture / width)
+            # Closed/blinking eyes are treated as unavailable gaze input, never
+            # as evidence that the learner looked away.
+            return max(ratios) >= 0.025
+        except (AttributeError, IndexError, TypeError, ValueError, OverflowError):
+            return None
+
     def predict(self, frame: object) -> Head:
         return self.observe(frame).head
 
@@ -157,6 +177,7 @@ class MediaPipeHeadAdapter:
                 return HeadObservation(self._invalid("no_face" if consistent else "model_error"),
                                        0 if consistent else None, None)
             context = self._context(result.face_landmarks[0], frame.shape[1], frame.shape[0])
+            eyes_visible = self._eyes_visible(result.face_landmarks[0])
             try:
                 matrices = result.facial_transformation_matrixes
                 if not result.face_landmarks[0] or len(matrices) != 1:
@@ -168,7 +189,7 @@ class MediaPipeHeadAdapter:
                 head = self._invalid("non_finite")
             except Exception:
                 head = self._invalid("model_error")
-            return HeadObservation(head, count, context)
+            return HeadObservation(head, count, context, eyes_visible)
 
     def close(self) -> None:
         """Close once; a native cleanup failure propagates to the owner."""

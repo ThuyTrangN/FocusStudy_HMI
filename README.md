@@ -1,48 +1,43 @@
 # FocusStudy
-Khung backend và trang trạng thái cho nhóm HMI. Chạy các lệnh sau từ thư mục chứa compose.yaml.
+
+Web app hỗ trợ tự học với webcam tùy chọn, tín hiệu hướng đầu/hướng mắt, thông báo hỗ trợ và báo cáo theo phiên.
+
+## Chạy web với webcam trên Windows
+
+Cần Git, Python 3.11, Node.js 22 kèm npm và webcam. Lấy hai file model từ nhóm và đặt chúng tại `models/L2CSNet_gaze360.pkl` và `models/face_landmarker.task` trong thư mục gốc dự án.
+
+Mở PowerShell ở thư mục gốc dự án:
+
+```powershell
+py -3.11 -m venv .venv-vision
+.\.venv-vision\Scripts\python.exe -m pip install -r backend/requirements-vision.txt
+.\.venv-vision\Scripts\python.exe -m pip install 'git+https://github.com/Ahmednull/L2CS-Net.git@a4d8f7fa5436a2b2b9f088471623b552a85811bd'
+.\.venv-vision\Scripts\python.exe -m alembic -c backend/alembic.ini upgrade head
+.\.venv-vision\Scripts\python.exe -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
+```
+
+Mở PowerShell thứ hai ở thư mục `frontend`:
+
+```powershell
+npm ci
+npm run dev
+```
+
+Giữ hai cửa sổ PowerShell đang chạy. Mở http://localhost:8082, đăng nhập hoặc đăng ký, tạo phiên học, bấm **Bắt đầu**, rồi chọn **Bật webcam** và cấp quyền camera. Nhìn giữa màn hình và lần lượt chọn **Hiệu chỉnh hướng đầu** và **Hiệu chỉnh hướng mắt**. Bật nhắc nhở để thử thông báo và âm thanh. Hoàn tất phiên rồi mở **Báo cáo** để xem thời lượng, thông báo đã hiện, phản hồi và đánh giá.
+
+Webcam chỉ bật sau khi người học cho phép. Khung hình chỉ được xử lý trong bộ nhớ, không lưu ảnh/video. Nếu model chưa sẵn sàng, giao diện hiển thị lý do; trạng thái model cũng có tại `http://localhost:8000/api/v1/models/status`. Dùng `localhost` hoặc HTTPS để trình duyệt cho phép truy cập webcam.
 
 ## Docker
-Cần Docker Engine và Compose v2.
+
 ```sh
 docker compose config
 docker compose up --build -d
 docker compose ps
 docker compose down
 ```
-Mở http://localhost:8082 và http://localhost:8082/docs. Nginx dùng chung origin cho REST và WS. SQLite và PDF dùng hai named volume. Thư mục models trên host được mount chỉ đọc.
 
-## Chạy local trên Windows
-Cần Python 3.11 hoặc 3.12 và Node 22. Trong PowerShell:
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r backend/requirements-dev.txt
-python -m alembic -c backend/alembic.ini upgrade head
-python -m pytest backend/tests -q
-python -m uvicorn backend.app.main:app --port 8000
-```
-Mở terminal thứ hai:
-```powershell
-cd frontend
-npm ci
-npm run build
-npm run dev
-```
-Vite dùng cổng 8082 và proxy API đến 8000. Swagger local ở http://localhost:8000/docs. Biến môi trường local lấy mặc định như .env.example. Đặt qua $env: trong PowerShell khi cần override. Compose cố định đường dẫn trong container.
+Compose mở web tại http://localhost:8082 và mount thư mục `models/` chỉ đọc. Cần cung cấp checkpoint và FaceLandmarker asset trong các đường dẫn trên.
 
-## Giới hạn
-Health và trạng thái model dùng được. API nghiệp vụ trả 501, WS gửi lỗi rồi đóng. Xem docs/implementation-status.md, docs/contracts.md, docs/architecture.md và docs/module-ownership.md trước khi nối module.
+## Giới hạn hiện tại
 
-## Chạy thử L2CS bằng webcam thật (Windows)
-Tạo môi trường vision riêng để không cài PyTorch vào backend API. Tải checkpoint `L2CSNet_gaze360.pkl` theo hướng dẫn trong [repo L2CS-Net](https://github.com/Ahmednull/L2CS-Net) và đặt tại `models/L2CSNet_gaze360.pkl` (thư mục `models/` không commit vào Git).
-
-```powershell
-python -m venv .venv-vision
-.\.venv-vision\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install -r backend/requirements-vision.txt
-python -m pip install git+https://github.com/Ahmednull/L2CS-Net.git
-python -m backend.scripts.run_l2cs_webcam --checkpoint models/L2CSNet_gaze360.pkl --camera 0 --device cpu
-```
-
-Nhấn `q` hoặc `Esc` để thoát cửa sổ. Nếu máy có GPU CUDA tương thích, đổi `--device cuda:0`; nếu không mở được camera mặc định, thử `--camera 1`. Demo này dùng OpenCV Haar face detector độc lập để chạy trước khi tích hợp với matching của Vision; khi phát hiện 0 hoặc nhiều hơn 1 mặt, nó không hiển thị góc gaze. Phép đo là yaw/pitch của model, chưa phải gaze đã calibration theo màn hình.
+Ngưỡng cảnh báo là cấu hình thử nghiệm, không phải phép đo chắc chắn mức độ tập trung. Calibration hiện được giữ trong bộ nhớ của tiến trình backend nên cần hiệu chỉnh lại sau khi khởi động lại backend. Báo cáo đã đọc được dữ liệu prompt/feedback/rating; coverage liên tục của tín hiệu đầu/mắt chưa được lưu vào DB chung.

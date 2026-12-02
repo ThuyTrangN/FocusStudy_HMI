@@ -231,7 +231,7 @@ def test_migration_preserves_legacy_on_copy_and_fresh(tmp_path,monkeypatch):
         assert db.execute('select count(*) from session_survey_revisions').fetchone()==(0,)
         assert db.execute('pragma integrity_check').fetchone()==('ok',)
         assert db.execute('pragma foreign_key_check').fetchall()==[]
-        assert db.execute('select version_num from alembic_version').fetchone()==('evaluation_003',)
+        assert db.execute('select version_num from alembic_version').fetchone()==('20261202_01',)
     assert source.read_bytes()==before
     monkeypatch.setenv('FOCUSSTUDY_DB',str(tmp_path/'fresh.sqlite3'));command.upgrade(config,'head')
     with sqlite3.connect(tmp_path/'fresh.sqlite3') as db:

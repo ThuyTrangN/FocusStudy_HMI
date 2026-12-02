@@ -75,7 +75,10 @@ async def stream(socket: WebSocket, sid: str):
 
     stream_id = uuid4()
     await manager.register(str(session_uuid), stream_id, socket)
-    coordinator = StreamCoordinator(session_id=session_uuid, stream_id=stream_id)
+    coordinator = StreamCoordinator(session_id=session_uuid, stream_id=stream_id,
+                                    engine=socket.app.state.engine)
+    coordinator._activity_mode = study_session.activity_mode
+    visible, camera_on = True, False
 
     try:
         # 4. Protocol Hello Handshake
@@ -100,18 +103,29 @@ async def stream(socket: WebSocket, sid: str):
             elif msg_type == "frame":
                 try:
                     frame = Frame.model_validate(data)
-                    signal = await coordinator.process_frame(frame, current_version)
+                    # Session lifecycle commands can advance state_version while
+                    # this socket remains open. Drop late frames from old state.
+                    with Session(socket.app.state.engine) as db:
+                        live = SessionRepo(db).get_session_by_id(str(session_uuid))
+                        live_version = live.state_version if live else -1
+                    signal = await coordinator.process_frame(frame, live_version)
                     if signal is not None:
                         await socket.send_text(signal.model_dump_json())
+                    for message in coordinator.drain_messages():
+                        await socket.send_json(message)
                 except Exception:
                     # Ignore malformed frame payloads without dropping stream
                     pass
 
-            elif msg_type in ("visibility_change", "camera_status"):
-                # Acknowledge or track client UI state changes
-                pass
+            elif msg_type == "visibility_change":
+                visible = not bool(data.get("hidden", False))
+                coordinator.set_stream_active(visible and camera_on)
+            elif msg_type == "camera_status":
+                camera_on = data.get("status") == "on"
+                coordinator.set_stream_active(visible and camera_on)
 
     except WebSocketDisconnect:
         pass
     finally:
+        coordinator._close_observation(int(datetime.now(timezone.utc).timestamp() * 1000))
         await manager.unregister(str(session_uuid), stream_id)

@@ -6,5 +6,5 @@ router = APIRouter(tags=["vision"])
 
 @router.get("/models/status")
 def model_status() -> ModelsStatus:
-    """Public scaffold readiness only. No model or checkpoint is loaded."""
+    """Readiness of the locally configured head and gaze models."""
     return service.status()

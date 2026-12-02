@@ -14,7 +14,6 @@ from .modules.auth.router import router as auth
 from .modules.sessions.router import router as sessions
 from .modules.documents.router import router as documents
 from .modules.vision.router import router as vision
-from .modules.vision import service as vision_service
 from .modules.calibration.router import router as calibration
 from .modules.support.router import router as support
 from .modules.reports.router import router as reports
@@ -36,7 +35,11 @@ async def lifespan(app: FastAPI):
 
     app.state.settings = settings
     app.state.engine = open_engine(settings.db)
-    app.state.vision_service, app.state.models_status = vision_service.initialize(settings)
+    # Load the local vision models once per API process. A missing optional
+    # checkpoint keeps the rest of the application available and is exposed by
+    # /models/status, instead of silently pretending frames were processed.
+    from .modules.vision import service as vision_service
+    vision_service.initialize(settings)
     try:
         yield
     finally:

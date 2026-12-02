@@ -270,6 +270,17 @@ export default function ReportsPanel({ initialSessionId = "" }) {
               </ul>
             </>
           )}
+          {report.availability.support === "available" && (
+            <>
+              <h3>Thông báo và đánh giá</h3>
+              <p>
+                Đã đủ điều kiện {report.prompt_stats.eligible || 0} lần; đã hiện {report.prompt_stats.shown || 0} lần; đã nhận phản hồi {report.prompt_stats.answered || 0} lần.
+              </p>
+              <p>
+                Đánh giá hữu ích: {report.rating_stats.rated || 0}; được đánh giá hữu ích {report.rating_stats.helpful || 0} lần.
+              </p>
+            </>
+          )}
           <h3>Tài liệu hiện còn liên kết</h3>
           <p className="report-note">Danh sách tại lúc truy vấn, không phải toàn bộ PDF từng đọc hay thời lượng đọc từng PDF. Tải CSV sau có thể thấy danh sách khác.</p>
           {report.linked_documents?.length ? <ul>{report.linked_documents.map(d =>

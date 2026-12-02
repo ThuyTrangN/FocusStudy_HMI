@@ -1,40 +1,120 @@
+"""Authenticated Support API; all mutations share the request DB transaction."""
+from datetime import datetime, timezone
 from uuid import UUID
+
 from fastapi import APIRouter, Depends, Query
-from ...core.contracts import Page
-from ..sessions.schemas import SessionSnapshot, SupportState
-from .schemas import Toggle, Prompt, Shown, Feedback, FeedbackResult, Rating
-from . import service
+from sqlalchemy.orm import Session
+
+from ...core.contracts import Command, Page
+from ...core.database import get_db
 from ...core.dependencies import require_identity
-from ...core.errors import STUB_RESPONSES
+from ...core.errors import ConflictError, NotFoundError, STUB_RESPONSES
+from ..auth.models import UserModel
+from ..sessions import service as sessions_service
+from ..sessions.models import StudySessionModel
+from ..sessions.schemas import SessionSnapshot, SupportState
+from .models import PromptRow
+from .schemas import Toggle, Prompt, Shown, Feedback, FeedbackResult, Rating
+from .service import SupportService
 
 router = APIRouter(tags=["support"], responses=STUB_RESPONSES)
 
 
-@router.put("/sessions/{sid}/support", status_code=200, dependencies=[Depends(require_identity)])
-def toggle(sid: UUID, body: Toggle) -> SessionSnapshot:
-    return service.toggle(sid, body)
+def _owned(sid: UUID, user: UserModel, db: Session) -> StudySessionModel:
+    row = db.get(StudySessionModel, str(sid))
+    if row is None or row.owner_id != user.id:
+        raise NotFoundError("Không tìm thấy phiên học.")
+    return row
 
 
-@router.get("/sessions/{sid}/support", status_code=200, dependencies=[Depends(require_identity)])
-def state(sid: UUID) -> SupportState:
-    return service.state(sid)
+def _prompt(row: PromptRow) -> Prompt:
+    return Prompt.model_validate({
+        "id": row.id, "status": row.status, "reason": row.reason,
+        "kind": row.kind, "message_key": row.message_key,
+        "choices": row.choices_json, "eligible_at": row.eligible_at,
+        "sent_at": row.sent_at, "shown_at": row.shown_at,
+        "expires_at": row.expires_at,
+    })
 
 
-@router.get("/sessions/{sid}/prompts", status_code=200, dependencies=[Depends(require_identity)])
-def prompts(sid: UUID, cursor: str | None = None, limit: int = Query(20, ge=1, le=100)) -> Page[Prompt]:
-    return service.prompts(sid, cursor, limit)
+@router.put("/sessions/{sid}/support", status_code=200)
+def toggle(sid: UUID, body: Toggle, user: UserModel = Depends(require_identity),
+           db: Session = Depends(get_db)) -> SessionSnapshot:
+    _owned(sid, user, db)
+    SupportService(db).toggle(sid, body.enabled)
+    db.commit()
+    return sessions_service.snapshot(sid, user, db)
 
 
-@router.post("/sessions/{sid}/prompts/{pid}/shown", status_code=200, dependencies=[Depends(require_identity)])
-def shown(sid: UUID, pid: UUID, body: Shown) -> Prompt:
-    return service.shown(sid, pid, body)
+@router.get("/sessions/{sid}/support", status_code=200)
+def state(sid: UUID, user: UserModel = Depends(require_identity),
+          db: Session = Depends(get_db)) -> SupportState:
+    _owned(sid, user, db)
+    return sessions_service.snapshot(sid, user, db).support
 
 
-@router.post("/sessions/{sid}/prompts/{pid}/feedback", status_code=201, dependencies=[Depends(require_identity)])
-def feedback(sid: UUID, pid: UUID, body: Feedback) -> FeedbackResult:
-    return service.feedback(sid, pid, body)
+@router.get("/sessions/{sid}/prompts", status_code=200)
+def prompts(sid: UUID, cursor: str | None = None,
+            limit: int = Query(20, ge=1, le=100),
+            user: UserModel = Depends(require_identity),
+            db: Session = Depends(get_db)) -> Page[Prompt]:
+    _owned(sid, user, db)
+    rows = SupportService(db).prompts(sid, limit=limit)
+    db.commit()  # persist TTL transitions performed by expire_due()
+    return Page[Prompt](items=[_prompt(row) for row in rows], next_cursor=None)
 
 
-@router.put("/sessions/{sid}/prompts/{pid}/rating", status_code=200, dependencies=[Depends(require_identity)])
-def rate(sid: UUID, pid: UUID, body: Rating) -> Rating:
-    return service.rate(sid, pid, body)
+@router.post("/sessions/{sid}/prompts/{pid}/shown", status_code=200)
+def shown(sid: UUID, pid: UUID, body: Shown,
+          user: UserModel = Depends(require_identity),
+          db: Session = Depends(get_db)) -> Prompt:
+    _owned(sid, user, db)
+    try:
+        row = SupportService(db).acknowledge_shown(sid, pid, body.client_at)
+    except LookupError as exc:
+        raise NotFoundError("Không tìm thấy thông báo.") from exc
+    db.commit()
+    return _prompt(row)
+
+
+@router.post("/sessions/{sid}/prompts/{pid}/feedback", status_code=201)
+def feedback(sid: UUID, pid: UUID, body: Feedback,
+             user: UserModel = Depends(require_identity),
+             db: Session = Depends(get_db)) -> FeedbackResult:
+    session = _owned(sid, user, db)
+    try:
+        row, duplicate = SupportService(db).feedback(
+            sid, pid, body.choice, body.event_id, condition=session.condition)
+    except LookupError as exc:
+        raise NotFoundError("Không tìm thấy thông báo.") from exc
+    except ValueError as exc:
+        if "expired" in str(exc):
+            db.commit()
+        raise ConflictError(str(exc), code="PROMPT_NOT_ACTIONABLE") from exc
+
+    if body.choice == "take_break" and not duplicate:
+        snapshot = sessions_service.break_session(
+            sid, Command(event_id=body.event_id,
+                         expected_state_version=session.state_version,
+                         client_at=datetime.now(timezone.utc)), user, db)
+    else:
+        snapshot = sessions_service.snapshot(sid, user, db)
+    db.commit()
+    return FeedbackResult(choice=body.choice, effects=row.effects_json,
+                          snapshot=snapshot, support_state=snapshot.support,
+                          duplicate=duplicate)
+
+
+@router.put("/sessions/{sid}/prompts/{pid}/rating", status_code=200)
+def rate(sid: UUID, pid: UUID, body: Rating,
+         user: UserModel = Depends(require_identity),
+         db: Session = Depends(get_db)) -> Rating:
+    _owned(sid, user, db)
+    try:
+        row = SupportService(db).rate(sid, pid, body.helpful)
+    except LookupError as exc:
+        raise NotFoundError("Không tìm thấy thông báo.") from exc
+    except ValueError as exc:
+        raise ConflictError(str(exc), code="PROMPT_NOT_RATEABLE") from exc
+    db.commit()
+    return Rating(helpful=row.helpful)
