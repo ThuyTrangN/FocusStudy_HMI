@@ -121,12 +121,13 @@ class L2CSVisionAdapter:
     This small coordinator can be used before the shared VisionService is
     updated. It does not open/read the camera and owns neither adapter.
     """
-    def __init__(self, head_adapter: Any, gaze_adapter: L2CSGazeAdapter):
+    def __init__(self, head_adapter: Any, gaze_adapter: L2CSGazeAdapter | None):
         self.head_adapter, self.gaze_adapter = head_adapter, gaze_adapter
 
     def process_frame(self, frame_rgb: np.ndarray) -> HeadGazeObservation:
         head_observation = self.head_adapter.observe(frame_rgb)
-        gaze = self.gaze_adapter.predict(frame_rgb, head_observation)
+        gaze = (self.gaze_adapter.predict(frame_rgb, head_observation)
+                if self.gaze_adapter is not None else invalid("model_error"))
         return HeadGazeObservation(
             head=head_observation.head,
             gaze=gaze,

@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from backend.app.modules.behavior.gaze_detector import GazeBaseline, GazeDetector
+from backend.app.modules.behavior.gaze_detector import GazeBaseline, GazeBounds, GazeDetector
 from backend.app.modules.behavior.fusion import PromptDeduplicator, fuse
 from backend.app.modules.vision.schemas import Branch
 
@@ -34,6 +34,17 @@ def test_fusion_suppresses_invalid_and_conflicting_branches():
     assert conflict.emit_prompt is False
     assert fuse(True, None).status == "head_only"
     assert fuse(None, True).emit_prompt is True
+
+
+def test_gaze_uses_calibrated_edges_and_identifies_only_negative_pitch_as_down():
+    detector = GazeDetector(yaw_threshold_deg=20, pitch_threshold_deg=20, consecutive_frames=1)
+    baseline = GazeBaseline(1, -2, 1, GazeBounds(-9, 15, -14, 12))
+    inside = detector.update(branch(yaw=9, pitch=-14), baseline, now_ms=0, captured_at_ms=0)
+    down = detector.update(branch(pitch=-15), baseline, now_ms=1, captured_at_ms=1)
+    side = detector.update(branch(yaw=16), baseline, now_ms=2, captured_at_ms=2)
+    up = detector.update(branch(pitch=13), baseline, now_ms=3, captured_at_ms=3)
+    assert (inside.departed, down.departed, side.departed, up.departed) == (False, True, True, True)
+    assert [item.looking_down for item in (inside, down, side, up)] == [False, True, False, False]
 
 
 def test_prompt_deduplicator_requires_quiet_reset_after_prompt():

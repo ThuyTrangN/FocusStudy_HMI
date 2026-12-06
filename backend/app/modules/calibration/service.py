@@ -1,109 +1,327 @@
-"""Local per-process calibration runs fed by the realtime frame pipeline."""
+"""Collect live calibration samples and validate persisted baselines per stream."""
 from __future__ import annotations
 
-from statistics import median
-from datetime import datetime, timezone
+import time
+from collections import OrderedDict
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from threading import RLock
 from uuid import UUID, uuid4
 
-from ...core.errors import ConflictError, NotFoundError
-from ..vision.schemas import VisionSignal
-from .gaze_calibrator import GazeCalibrator
-from .schemas import Begin, CalibrationResult, Current, Progress, Run, Target
+from sqlalchemy.orm import Session
 
-_runs: dict[tuple[str, str], dict] = {}
-_current: dict[str, dict[str, CalibrationResult]] = {}
-_calibrator = GazeCalibrator(min_samples=5, min_targets=1)
+from ...core.errors import ConflictError, NotFoundError
+from ..behavior.gaze_detector import GazeBaseline, GazeBounds, classify_gaze
+from ..vision.schemas import Branch, VisionSignal
+from .gaze_calibrator import GazeCalibrator
+from .head_calibrator import HeadCalibrator
+from .repository import Repository, read_for_stream
+from .schemas import Begin, BranchName, CalibrationResult, Current, Progress, Run, SCREEN_TARGETS, Target
+
+REQUIRED = 5
+TARGET_SETTLE_MS = 350
+MAX_FRAME_AGE_MS = 2_000
+RECHECK_FRAMES = 3
+RUN_TTL = timedelta(minutes=5)
+
+
+@dataclass
+class _Collection:
+    branch: BranchName
+    started_at: datetime
+    event_id: UUID
+    state_version: int
+    targets: tuple[str, ...]
+    target_started_ms: int | None = None
+    stream_id: UUID | None = None
+    last_frame_id: int = -1
+    samples: dict[str, list[VisionSignal]] = field(default_factory=dict)
+    stream_changed: bool = False
+
+    @property
+    def target(self) -> str | None:
+        return next(reversed(self.samples), None)
+
+
+@dataclass
+class _Verification:
+    stream_id: UUID
+    result_id: UUID
+    consecutive: int = 0
+    last_capture_ms: int = -1
+    last_frame_id: int = -1
+    verified: bool = False
+    usable: bool = False
+    gaze_down: bool = False
+    baseline: dict = field(default_factory=dict)
+    version: int = 0
+
+
+_runs: dict[tuple[UUID, UUID], _Collection] = {}
+_streams: OrderedDict[tuple[UUID, BranchName], _Verification] = OrderedDict()
+_lock = RLock()
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _missing_run() -> NotFoundError:
+    return NotFoundError("Không tìm thấy lượt hiệu chỉnh đang chạy.")
+
+
+def _active(sid: UUID, cid: UUID) -> _Collection:
+    run = _runs.get((sid, cid))
+    if not run:
+        raise _missing_run()
+    if _now() - run.started_at > RUN_TTL:
+        del _runs[(sid, cid)]
+        raise _missing_run()
+    return run
+
+
+def _check_run(run: _Collection, state_version: int) -> None:
+    if run.state_version != state_version or run.stream_changed:
+        raise ConflictError(
+            "Phiên học hoặc webcam đã thay đổi. Hãy bắt đầu lượt hiệu chỉnh mới.",
+            code="CALIBRATION_CONTEXT_CHANGED",
+        )
 
 
 def begin(sid: UUID, body: Begin) -> Run:
-    cid = uuid4()
-    _runs[(str(sid), str(cid))] = {
-        "branch": body.branch, "target": "center", "samples": [], "labels": [],
-    }
-    return Run(id=cid, status="collecting", steps=["center"])
+    if body.profile == "screen" and body.branch != "gaze":
+        raise ConflictError("Chế độ hiệu chỉnh theo biên chỉ áp dụng cho hướng mắt.",
+                            code="CALIBRATION_PROFILE_UNSUPPORTED")
+    targets = tuple(SCREEN_TARGETS) if body.profile == "screen" else ("center",)
+    with _lock:
+        now = _now()
+        for key, run in list(_runs.items()):
+            if now - run.started_at > RUN_TTL:
+                del _runs[key]
+            elif key[0] == sid and run.branch == body.branch:
+                if run.event_id == body.event_id:
+                    _check_run(run, body.expected_state_version)
+                    return _run_view(key[1], run.targets)
+                del _runs[key]
+        cid = uuid4()
+        _runs[(sid, cid)] = _Collection(body.branch, now, body.event_id,
+                                         body.expected_state_version, targets)
+        return _run_view(cid, targets)
 
 
-def target(sid: UUID, cid: UUID, body: Target) -> Progress:
-    run = _runs.get((str(sid), str(cid)))
-    if run is None:
-        raise NotFoundError("Không tìm thấy lượt hiệu chỉnh đang chạy.")
-    run["target"] = body.target_id.strip() or "center"
-    return Progress(cid=cid, branch=run["branch"], target=run["target"],
-                    samples=len(run["samples"]), required=5,
-                    quality={"target_count": len(set(run["labels"]))})
+def _run_view(cid: UUID, targets: tuple[str, ...]) -> Run:
+    return Run(id=cid, status="collecting", steps=list(targets),
+               positions={name: SCREEN_TARGETS[name] for name in targets})
+
+
+def target(sid: UUID, cid: UUID, body: Target, state_version: int) -> Progress:
+    with _lock:
+        run = _active(sid, cid)
+        _check_run(run, state_version)
+        name = body.target_id
+        if name != run.target:
+            next_index = len(run.samples)
+            if next_index >= len(run.targets) or name != run.targets[next_index]:
+                raise ConflictError("Chọn điểm hiệu chỉnh theo thứ tự trong lượt.",
+                                    code="CALIBRATION_TARGET_ORDER")
+            if run.target and len(run.samples[run.target]) < REQUIRED:
+                raise ConflictError("Giữ mắt hoặc đầu ở điểm hiện tại để thu đủ mẫu.",
+                                    code="CALIBRATION_TARGET_INCOMPLETE")
+            run.samples[name] = []
+            run.target_started_ms = int(time.time() * 1000)
+        counts = {label: len(samples) for label, samples in run.samples.items()}
+        return Progress(cid=cid, branch=run.branch, target=name,
+                        samples=counts[name], required=REQUIRED,
+                        quality={"samples_by_target": counts})
+
+
+def _has_angles(value: Branch) -> bool:
+    return value.valid and value.yaw_deg is not None and value.pitch_deg is not None
 
 
 def record_frame(sid: UUID, signal: VisionSignal) -> None:
-    """Collect only valid model outputs from the active session calibration."""
-    for (session_id, _), run in list(_runs.items()):
-        if session_id != str(sid):
-            continue
-        branch = getattr(signal, run["branch"])
-        if signal.face_count == 1 and branch.valid and branch.yaw_deg is not None and branch.pitch_deg is not None:
-            run["samples"].append(signal)
-            run["labels"].append(run["target"])
+    """Keep only fresh measurements from the selected target and a single camera stream."""
+    now_ms = int(time.time() * 1000)
+    if signal.session_id != sid or not 0 <= now_ms - signal.captured_at_ms <= MAX_FRAME_AGE_MS:
+        return
+    with _lock:
+        for (session_id, _), run in _runs.items():
+            if session_id != sid or run.target_started_ms is None or run.stream_changed:
+                continue
+            if run.stream_id is not None and run.stream_id != signal.stream_id:
+                run.stream_changed = True
+                continue
+            if (run.state_version != signal.state_version
+                    or signal.captured_at_ms < run.target_started_ms + TARGET_SETTLE_MS
+                    or signal.frame_id <= run.last_frame_id
+                    or signal.face_count != 1
+                    or not _has_angles(signal.head)
+                    or not _has_angles(getattr(signal, run.branch))):
+                continue
+            run.stream_id = signal.stream_id
+            run.last_frame_id = signal.frame_id
+            samples = run.samples[run.target]
+            if len(samples) < REQUIRED * 3:
+                samples.append(signal)
 
 
-def finish(sid: UUID, cid: UUID, body) -> CalibrationResult:
-    run = _runs.pop((str(sid), str(cid)), None)
-    if run is None:
-        raise NotFoundError("Không tìm thấy lượt hiệu chỉnh đang chạy.")
-    samples = run["samples"]
-    branch_name = run["branch"]
-    previous = _current.get(str(sid), {}).get(branch_name)
-    version = (previous.version + 1) if previous else 1
-    if branch_name == "gaze":
-        result = GazeCalibrator(min_samples=5, min_targets=1, version=version).finish(samples, run["labels"])
-    else:
-        valid = [s for s in samples if s.head.valid and s.head.yaw_deg is not None and s.head.pitch_deg is not None]
-        reasons = [] if len(valid) >= 5 else ["insufficient_samples"]
-        yaw = [float(s.head.yaw_deg) for s in valid]
-        pitch = [float(s.head.pitch_deg) for s in valid]
-        baseline = {"yaw_deg": median(yaw), "pitch_deg": median(pitch)} if valid and not reasons else None
+def finish(sid: UUID, cid: UUID, db: Session, state_version: int) -> CalibrationResult:
+    with _lock:
+        repo = Repository(db)
+        repo.lock_for_write()
+        saved = repo.find(sid, cid)
+        if saved is not None:
+            db.rollback()
+            return saved
+        run = _active(sid, cid)
+        _check_run(run, state_version)
+        repo.check_running(sid, state_version)
+        previous = repo.latest(sid, run.branch)
+        version = (previous.version if previous else 0) + 1
+        samples = [sample for group in run.samples.values() for sample in group]
+        if run.branch == "head":
+            result = HeadCalibrator(REQUIRED, version).finish(samples)
+        else:
+            labels = [label for label, group in run.samples.items() for _ in group]
+            screen = len(run.targets) > 1
+            result = GazeCalibrator(
+                min_samples=REQUIRED * len(run.targets), min_targets=len(run.targets),
+                version=version, screen=screen, samples_per_target=REQUIRED,
+            ).finish(samples, labels)
+        result.id = cid
+        result.quality = {**(result.quality or {}), "profile": "screen" if len(run.targets) > 1 else "center"}
+        repo.add(sid, result, run.started_at, _now())
+        db.commit()
+        del _runs[(sid, cid)]
+        if result.status == "valid" and run.stream_id is not None:
+            _remember(sid, run.branch, _Verification(
+                stream_id=run.stream_id, result_id=result.id, verified=True,
+            ))
+        return result
+
+
+def cancel(sid: UUID, cid: UUID, db: Session) -> CalibrationResult:
+    with _lock:
+        repo = Repository(db)
+        repo.lock_for_write()
+        saved = repo.find(sid, cid)
+        if saved is not None:
+            db.rollback()
+            return saved
+        run = _active(sid, cid)
         result = CalibrationResult(
-            id=uuid4(), branch="head", status="valid" if not reasons else "failed",
-            baseline=baseline, quality={"valid_samples": len(valid)}, reasons=reasons, version=version,
+            id=cid, branch=run.branch, status="cancelled", baseline=None,
+            quality={"valid_samples": sum(map(len, run.samples.values()))},
+            reasons=["cancelled_by_user"], version=0,
         )
-    if result.status == "valid":
-        _current.setdefault(str(sid), {})[branch_name] = result
-    return result
+        repo.add(sid, result, run.started_at, _now())
+        db.commit()
+        del _runs[(sid, cid)]
+        return result
 
 
-def cancel(sid: UUID, cid: UUID, body) -> CalibrationResult:
-    run = _runs.pop((str(sid), str(cid)), None)
-    if run is None:
-        raise NotFoundError("Không tìm thấy lượt hiệu chỉnh đang chạy.")
-    return CalibrationResult(id=uuid4(), branch=run["branch"], status="cancelled",
-                             baseline=None, quality={"valid_samples": len(run["samples"])},
-                             reasons=["cancelled_by_user"], version=1)
+def current(sid: UUID, db: Session) -> Current:
+    return Repository(db).current(sid)
 
 
-def current(sid: UUID) -> Current:
-    values = _current.get(str(sid), {})
-    return Current(head=values.get("head"), gaze=values.get("gaze"))
+def _remember(sid: UUID, branch: BranchName, state: _Verification) -> None:
+    key = (sid, branch)
+    _streams[key] = state
+    _streams.move_to_end(key)
+    if len(_streams) > 512:
+        _streams.popitem(last=False)
 
 
-def gaze_baseline(sid: UUID) -> tuple[float, float, int] | None:
-    result = _current.get(str(sid), {}).get("gaze")
-    if not result or result.status != "valid" or not result.baseline:
-        return None
-    return float(result.baseline["yaw_deg"]), float(result.baseline["pitch_deg"]), result.version
+def _within(value: Branch, yaw: float, pitch: float, margin: float) -> bool:
+    return (_has_angles(value)
+            and abs(value.yaw_deg - yaw) <= margin
+            and abs(value.pitch_deg - pitch) <= margin)
 
 
-def head_baseline(sid: UUID) -> tuple[float, float] | None:
-    result = _current.get(str(sid), {}).get("head")
-    if not result or result.status != "valid" or not result.baseline:
-        return None
-    return float(result.baseline["yaw_deg"]), float(result.baseline["pitch_deg"])
+def _verify(sid: UUID, branch: BranchName, result: CalibrationResult | None,
+            signal: VisionSignal) -> Branch:
+    measured = getattr(signal, branch)
+    key = (sid, branch)
+    if result is None or not result.baseline:
+        _streams.pop(key, None)
+        return measured
+    state = _streams.get(key)
+    if state is not None and signal.captured_at_ms < state.last_capture_ms:
+        return measured
+    if state is None or state.stream_id != signal.stream_id or state.result_id != result.id:
+        state = _Verification(signal.stream_id, result.id)
+    b = result.baseline
+    head_in_range = (
+        branch == "head" or _within(signal.head, float(b["head_yaw_deg"]), float(b["head_pitch_deg"]), 12)
+    )
+    if not state.verified and signal.frame_id > state.last_frame_id:
+        if (signal.face_count != 1 or not head_in_range or not _within(
+                measured, float(b["yaw_deg"]), float(b["pitch_deg"]), 12)):
+            state.consecutive = 0
+        elif not 0 < signal.captured_at_ms - state.last_capture_ms <= MAX_FRAME_AGE_MS:
+            state.consecutive = 1
+        else:
+            state.consecutive += 1
+        state.verified = state.consecutive >= RECHECK_FRAMES
+    state.last_capture_ms = signal.captured_at_ms
+    state.last_frame_id = signal.frame_id
+    state.usable = signal.face_count == 1 and _has_angles(measured) and head_in_range and state.verified
+    state.baseline, state.version = b, result.version
+    if branch == "gaze":
+        state.gaze_down = state.usable and classify_gaze(
+            float(measured.yaw_deg), float(measured.pitch_deg), GazeBaseline(*_gaze_values(state)),
+        )[1]
+    _remember(sid, branch, state)
+    if not measured.valid:
+        return measured
+    return measured.model_copy(update={
+        "calibrated": state.usable,
+        "reasons": [] if state.usable else ["uncalibrated" if head_in_range else "outside_verified_posture"],
+    })
 
 
 def apply_calibration(sid: UUID, signal: VisionSignal) -> VisionSignal:
-    current_results = _current.get(str(sid), {})
-    head, gaze = signal.head, signal.gaze
-    head_result = current_results.get("head")
-    gaze_result = current_results.get("gaze")
-    if head_result and head_result.status == "valid" and head.valid and head_result.baseline:
-        head = head.model_copy(update={"calibrated": True, "reasons": []})
-    if gaze_result and gaze_result.status == "valid" and gaze.valid and gaze_result.baseline:
-        gaze = gaze.model_copy(update={"calibrated": True, "reasons": []})
-    return signal.model_copy(update={"head": head, "gaze": gaze})
+    age_ms = int(time.time() * 1000) - signal.captured_at_ms
+    if signal.session_id != sid or not 0 <= age_ms <= MAX_FRAME_AGE_MS:
+        return signal
+    with _lock:
+        saved = read_for_stream(sid)
+        head = _verify(sid, "head", saved.head, signal)
+        gaze = _verify(sid, "gaze", saved.gaze, signal)
+        return signal.model_copy(update={"head": head, "gaze": gaze})
+
+
+def _usable(sid: UUID, branch: BranchName) -> _Verification | None:
+    state = _streams.get((sid, branch))
+    if not state or not state.usable or not 0 <= int(time.time() * 1000) - state.last_capture_ms <= MAX_FRAME_AGE_MS:
+        return None
+    return state
+
+
+def head_baseline(sid: UUID) -> tuple[float, float] | None:
+    with _lock:
+        state = _usable(sid, "head")
+        if state is None:
+            return None
+        return float(state.baseline["yaw_deg"]), float(state.baseline["pitch_deg"])
+
+
+def gaze_baseline(sid: UUID) -> tuple[float, float, int] | tuple[float, float, int, GazeBounds] | None:
+    with _lock:
+        state = _usable(sid, "gaze")
+        return _gaze_values(state) if state is not None else None
+
+
+def gaze_is_down(sid: UUID) -> bool:
+    with _lock:
+        state = _usable(sid, "gaze")
+        return bool(state and state.gaze_down)
+
+
+def _gaze_values(state: _Verification) -> tuple[float, float, int] | tuple[float, float, int, GazeBounds]:
+    b = state.baseline
+    center = float(b["yaw_deg"]), float(b["pitch_deg"]), state.version
+    if "left_yaw_deg" not in b:
+        return center
+    return (*center, GazeBounds(float(b["left_yaw_deg"]), float(b["right_yaw_deg"]),
+                                float(b["down_pitch_deg"]), float(b["up_pitch_deg"])))

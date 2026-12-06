@@ -8,6 +8,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..calibration import service as calibration_service
 from .models import FeedbackRow, PromptRow, RatingRow, SupportStateRow, new_id
 from .schemas import Choice
 
@@ -60,8 +61,16 @@ class SupportService:
             return None
         if any(dt(x) and dt(x) > now for x in (support.cooldown_until, support.snooze_until)):
             return None
-        if reason == "looking_down" and dt(support.downward_until) and dt(support.downward_until) > now:
+        # The current stream can emit a head reason from raw angles. Require
+        # calibration here before turning an angle-based event into a prompt.
+        if reason in ("head_turned", "looking_down") and calibration_service.head_baseline(sid) is None:
             return None
+        if reason == "gaze_away" and calibration_service.gaze_baseline(sid) is None:
+            return None
+        downward_until = dt(support.downward_until)
+        if downward_until and downward_until > now:
+            if reason == "looking_down" or (reason == "gaze_away" and calibration_service.gaze_is_down(sid)):
+                return None
         if reason == "gaze_away" and dt(support.outside_until) and dt(support.outside_until) > now:
             return None
         existing = self.db.scalar(select(PromptRow).where(

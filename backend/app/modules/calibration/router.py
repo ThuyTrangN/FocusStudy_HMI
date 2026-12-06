@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from ...core.contracts import Event
 from ...core.database import get_db
 from ...core.dependencies import require_identity
-from ...core.errors import NotFoundError, STUB_RESPONSES
+from ...core.errors import ConflictError, NotFoundError, STUB_RESPONSES
 from ..auth.models import UserModel
 from ..sessions.models import StudySessionModel
 from .schemas import Begin, Run, Current, Target, Progress, CalibrationResult
@@ -14,16 +14,27 @@ from . import service
 router = APIRouter(tags=["calibration"], responses=STUB_RESPONSES)
 
 
-def _owned(sid: UUID, user: UserModel, db: Session) -> None:
+def _owned(sid: UUID, user: UserModel, db: Session) -> StudySessionModel:
     row = db.get(StudySessionModel, str(sid))
     if row is None or row.owner_id != user.id:
         raise NotFoundError("Không tìm thấy phiên học.")
+    return row
+
+
+def _running(row: StudySessionModel) -> int:
+    if row.status != "running":
+        raise ConflictError("Bắt đầu hoặc tiếp tục phiên học trước khi hiệu chỉnh.",
+                            code="CALIBRATION_SESSION_NOT_RUNNING")
+    return row.state_version
 
 
 @router.post("/sessions/{sid}/calibrations", status_code=201)
 def begin(sid: UUID, body: Begin, user: UserModel = Depends(require_identity),
           db: Session = Depends(get_db)) -> Run:
-    _owned(sid, user, db)
+    version = _running(_owned(sid, user, db))
+    if body.expected_state_version != version:
+        raise ConflictError("Trạng thái phiên đã thay đổi. Hãy tải lại trước khi hiệu chỉnh.",
+                            code="STATE_VERSION_MISMATCH")
     return service.begin(sid, body)
 
 
@@ -31,25 +42,25 @@ def begin(sid: UUID, body: Begin, user: UserModel = Depends(require_identity),
 def current(sid: UUID, user: UserModel = Depends(require_identity),
             db: Session = Depends(get_db)) -> Current:
     _owned(sid, user, db)
-    return service.current(sid)
+    return service.current(sid, db)
 
 
 @router.post("/sessions/{sid}/calibrations/{cid}/target", status_code=200)
 def target(sid: UUID, cid: UUID, body: Target, user: UserModel = Depends(require_identity),
            db: Session = Depends(get_db)) -> Progress:
-    _owned(sid, user, db)
-    return service.target(sid, cid, body)
+    version = _running(_owned(sid, user, db))
+    return service.target(sid, cid, body, version)
 
 
 @router.post("/sessions/{sid}/calibrations/{cid}/finish", status_code=200)
 def finish(sid: UUID, cid: UUID, body: Event, user: UserModel = Depends(require_identity),
            db: Session = Depends(get_db)) -> CalibrationResult:
-    _owned(sid, user, db)
-    return service.finish(sid, cid, body)
+    version = _running(_owned(sid, user, db))
+    return service.finish(sid, cid, db, version)
 
 
 @router.post("/sessions/{sid}/calibrations/{cid}/cancel", status_code=200)
 def cancel(sid: UUID, cid: UUID, body: Event, user: UserModel = Depends(require_identity),
            db: Session = Depends(get_db)) -> CalibrationResult:
     _owned(sid, user, db)
-    return service.cancel(sid, cid, body)
+    return service.cancel(sid, cid, db)
