@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import binascii
 import time
+from threading import Lock
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
@@ -12,6 +13,9 @@ from sqlalchemy.orm import Session
 from .schemas import Frame, Signal
 from ..modules.vision import service as vision_service
 from ..modules.vision.schemas import Branch, Head, VisionSignal
+
+
+_model_gate = Lock()
 
 
 class StreamCoordinator:
@@ -30,10 +34,14 @@ class StreamCoordinator:
         self._no_face_since_ms: int | None = None
         self._outgoing: list[dict] = []
         self._stream_active = True
+        self._generation = 0
+        self.valid_context = lambda frame: True
 
     def set_stream_active(self, active: bool) -> None:
         if self._stream_active != active:
             self._stream_active = active
+            self._generation += 1
+            self._outgoing.clear()
             self._candidate = self._candidate_since_ms = self._no_face_since_ms = None
             self._episode_prompted = None
             self._close_observation(int(time.time() * 1000))
@@ -56,7 +64,20 @@ class StreamCoordinator:
             if detector:
                 detector.reset()
         self.last_frame_id, self.last_captured_at_ms = frame.frame_id, frame.captured_at_ms
+        generation = self._generation
+        if not self.valid_context(frame):
+            return None
         signal = await self._infer(frame)
+        # No await between this guard and the synchronous side effects. The
+        # receiver can invalidate the generation while inference runs in a thread.
+        if (generation != self._generation or not self._stream_active
+                or not self.valid_context(frame)):
+            return None
+        if not 0 <= int(time.time() * 1000) - frame.captured_at_ms <= 2000:
+            signal = self._invalid(frame, ["stale"])
+        from ..modules.calibration import service as calibration_service
+        calibration_service.record_frame(self.session_id, signal)
+        signal = calibration_service.apply_calibration(self.session_id, signal)
         self._update_support(signal)
         return Signal(type="signal", payload=signal)
 
@@ -78,20 +99,27 @@ class StreamCoordinator:
                     reasons.append("model_error")
                 return self._invalid(frame, reasons)
             signal = await asyncio.to_thread(
-                service.process_frame, rgb,
+                self._run_model, service, frame, rgb,
                 session_id=self.session_id, stream_id=self.stream_id,
                 frame_id=frame.frame_id, state_version=frame.state_version,
                 captured_at_ms=frame.captured_at_ms,
             )
-            from ..modules.calibration import service as calibration_service
-            calibration_service.record_frame(self.session_id, signal)
-            signal = calibration_service.apply_calibration(self.session_id, signal)
             return signal
         except (ValueError, binascii.Error, OSError):
             return self._invalid(frame, ["model_error"])
         except Exception:
             # A camera stream must survive an occasional bad image/model frame.
             return self._invalid(frame, ["model_error"])
+
+    def _run_model(self, service, frame, rgb, **context):
+        # Cancellation cannot interrupt a native model call. A non-blocking gate
+        # prevents reconnects from queuing more native work behind that call.
+        if not _model_gate.acquire(blocking=False):
+            return self._invalid(frame, ["stale"])
+        try:
+            return service.process_frame(rgb, **context)
+        finally:
+            _model_gate.release()
 
     @classmethod
     def _decode_rgb(cls, encoded: str):
@@ -122,6 +150,8 @@ class StreamCoordinator:
             return
         # Prompt only after continuous, fresh observations. Invalid/model-error
         # frames reset continuity and can never be interpreted as distraction.
+        from ..modules.calibration import service as calibration_service
+        from ..modules.behavior.fusion import fuse
         now_ms = signal.captured_at_ms
         reason = None
         if signal.face_count == 0 and "no_face" in signal.head.reasons:
@@ -129,21 +159,14 @@ class StreamCoordinator:
         else:
             head_reason = None
             head_departed = None
-            if signal.head.valid and signal.head.yaw_deg is not None and signal.head.pitch_deg is not None:
-                yaw = abs(float(signal.head.yaw_deg))
-                pitch = float(signal.head.pitch_deg)
-                if yaw >= 25:
-                    head_reason = "head_turned"
-                elif pitch >= 20:
-                    head_reason = "looking_down"
-                from ..modules.calibration import service as calibration_service
+            if signal.head.valid and signal.head.calibrated and signal.head.yaw_deg is not None and signal.head.pitch_deg is not None:
                 head_baseline = calibration_service.head_baseline(self.session_id)
                 if head_baseline:
                     yaw_delta = abs(float(signal.head.yaw_deg) - head_baseline[0])
                     pitch_delta = float(signal.head.pitch_deg) - head_baseline[1]
                     head_reason = "head_turned" if yaw_delta >= 25 else (
                         "looking_down" if pitch_delta >= 20 else None)
-                head_departed = head_reason is not None
+                head_departed = (head_reason is not None) if head_baseline else None
             # Gaze is only meaningful after the center calibration. Fusion keeps
             # a valid eye/head disagreement from becoming a false prompt.
             gaze_departed = None
@@ -187,8 +210,7 @@ class StreamCoordinator:
         if now_ms - (self._candidate_since_ms or now_ms) < required_ms:
             return
         self._record_observation(reason, self._candidate_since_ms or now_ms, now_ms, signal)
-        if self._episode_prompted != reason:
-            self._persist_prompt(reason)
+        if self._episode_prompted != reason and self._persist_prompt(reason):
             self._episode_prompted = reason
 
     def _record_observation(self, reason: str, start_ms: int, end_ms: int,
@@ -239,7 +261,7 @@ class StreamCoordinator:
                 db.commit()
         self._event_id = self._event_reason = None
 
-    def _persist_prompt(self, reason: str) -> None:
+    def _persist_prompt(self, reason: str) -> bool:
         from ..modules.sessions.models import StudySessionModel
         from ..modules.support.service import SupportService
         message_keys = {
@@ -259,7 +281,7 @@ class StreamCoordinator:
                     kind="camera_status" if reason == "no_face" else "nudge",
                 )
                 if prompt is None:
-                    return
+                    return False
                 db.commit()
                 self._outgoing.append({
                     "type": "prompt", "payload": {
@@ -270,6 +292,7 @@ class StreamCoordinator:
                         "expires_at": prompt.expires_at,
                     },
                 })
+                return True
         except Exception:
             # For example, a local database that has not yet run the support
             # migration. Keep inference online; expose the migration error in logs.

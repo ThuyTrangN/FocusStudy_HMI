@@ -898,3 +898,33 @@ test("multi-page PDF selection retries only selection and records native viewer 
   await page.getByRole("button",{name:"Kết thúc phiên",exact:true}).click();await ready(page);
   await expect(page.getByRole("button",{name:"Gỡ khỏi phiên",exact:true}).first()).toBeDisabled();
 });
+
+
+test("pause API failure still stops webcam immediately and keeps retry available",async({page})=>{
+  await page.addInitScript(()=>{
+    window.stoppedTracks=0;
+    Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:async()=>{
+      const canvas=document.createElement('canvas');canvas.width=320;canvas.height=240;
+      canvas.getContext('2d').fillRect(0,0,320,240);window.testCanvas=canvas;
+      const stream=canvas.captureStream(5);
+      for(const track of stream.getTracks()){const stop=track.stop.bind(track);track.stop=()=>{window.stoppedTracks++;stop();};}
+      return stream;
+    }}});
+  });
+  await login(page); await ordinary(page,'Camera lifecycle regression');
+  await page.getByRole('button',{name:'Bắt đầu học',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Tạm dừng',exact:true})).toBeEnabled();
+  await page.getByRole('button',{name:'Bật webcam',exact:true}).click();
+  await expect(page.getByText('Đã kết nối',{exact:true})).toBeVisible();
+  let release;
+  await page.route('**/api/v1/sessions/*/pause',async route=>{
+    await new Promise(resolve=>{release=resolve;});
+    await route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:{code:'TEST_OFFLINE',message:'Tạm lỗi kết nối'}})});
+  });
+  await page.getByRole('button',{name:'Tạm dừng',exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>window.stoppedTracks)).toBe(1);
+  await expect(page.getByRole('button',{name:'Bật webcam',exact:true})).toBeVisible();
+  await expect.poll(()=>Boolean(release)).toBe(true); release();
+  await expect(page.getByText('Tạm lỗi kết nối',{exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:/Thử lại/})).toBeVisible();
+});

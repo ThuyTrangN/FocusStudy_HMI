@@ -484,3 +484,7 @@ nav button[aria-current="page"]:hover {
 .admin-evaluation pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .admin-evaluation button { margin: .25rem; }
 @media (max-width: 600px) { .admin-list li { align-items: stretch; flex-direction: column; } }
+
+.calibration-overlay { position: fixed; inset: 0; z-index: 1000; background: #111827; color: white; }
+.calibration-instructions { position: absolute; left: 20%; right: 20%; top: 65%; text-align: center; }
+.calibration-dot { position: absolute; width: 24px; height: 24px; border: 4px solid white; border-radius: 50%; background: #f59e0b; transform: translate(-50%, -50%); }

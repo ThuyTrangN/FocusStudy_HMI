@@ -6,6 +6,8 @@ sending the Hello handshake, managing heartbeats, and sequencing frames.
 
 from datetime import datetime, timezone
 import hashlib
+import asyncio
+import contextlib
 from uuid import UUID, uuid4
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from sqlalchemy.orm import Session
@@ -79,6 +81,38 @@ async def stream(socket: WebSocket, sid: str):
                                     engine=socket.app.state.engine)
     coordinator._activity_mode = study_session.activity_mode
     visible, camera_on = True, False
+    coordinator.set_stream_active(False)
+    pending = None
+    send_lock = asyncio.Lock()
+
+    async def send(payload):
+        async with send_lock:
+            await socket.send_json(payload)
+
+    def valid_context(frame):
+        if not manager.is_current(str(session_uuid), stream_id) or not visible or not camera_on:
+            return False
+        with Session(socket.app.state.engine) as db:
+            auth = AuthRepo(db).get_active_auth_session(token_hash, datetime.now(timezone.utc))
+            live = SessionRepo(db).get_session_by_id(str(session_uuid))
+            return bool(auth and live and live.owner_id == auth.user_id
+                        and live.status == "running" and live.state_version == frame.state_version)
+
+    coordinator.valid_context = valid_context
+
+    async def process(frame):
+        try:
+            signal = await coordinator.process_frame(frame)
+            if signal is not None and valid_context(frame):
+                await send(signal.model_dump(mode="json"))
+                for message in coordinator.drain_messages():
+                    if valid_context(frame):
+                        await send(message)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception("Webcam frame processing failed")
 
     try:
         # 4. Protocol Hello Handshake
@@ -98,24 +132,20 @@ async def stream(socket: WebSocket, sid: str):
 
             if msg_type == "heartbeat":
                 seq = data.get("sequence", 0)
-                await socket.send_json({"type": "heartbeat_ack", "sequence": seq})
+                await send({"type": "heartbeat_ack", "sequence": seq})
 
             elif msg_type == "frame":
                 try:
                     frame = Frame.model_validate(data)
-                    # Session lifecycle commands can advance state_version while
-                    # this socket remains open. Drop late frames from old state.
-                    with Session(socket.app.state.engine) as db:
-                        live = SessionRepo(db).get_session_by_id(str(session_uuid))
-                        live_version = live.state_version if live else -1
-                    signal = await coordinator.process_frame(frame, live_version)
-                    if signal is not None:
-                        await socket.send_text(signal.model_dump_json())
-                    for message in coordinator.drain_messages():
-                        await socket.send_json(message)
-                except Exception:
-                    # Ignore malformed frame payloads without dropping stream
-                    pass
+                    if (frame.frame_id <= coordinator.last_frame_id
+                            or frame.captured_at_ms < coordinator.last_captured_at_ms):
+                        continue
+                    if pending is None or pending.done():
+                        pending = asyncio.create_task(process(frame))
+                    else:
+                        await send({"type": "frame_dropped", "frame_id": frame.frame_id})
+                except ValueError:
+                    await send({"type": "error", "error": {"message": "Invalid frame"}})
 
             elif msg_type == "visibility_change":
                 visible = not bool(data.get("hidden", False))
@@ -127,5 +157,10 @@ async def stream(socket: WebSocket, sid: str):
     except WebSocketDisconnect:
         pass
     finally:
+        coordinator.set_stream_active(False)
+        if pending is not None:
+            pending.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await pending
         coordinator._close_observation(int(datetime.now(timezone.utc).timestamp() * 1000))
         await manager.unregister(str(session_uuid), stream_id)

@@ -20,6 +20,7 @@ from .schemas import Begin, BranchName, CalibrationResult, Current, Progress, Ru
 
 REQUIRED = 5
 TARGET_SETTLE_MS = 350
+GAZE_SETTLE_MS = 1200
 MAX_FRAME_AGE_MS = 2_000
 RECHECK_FRAMES = 3
 RUN_TTL = timedelta(minutes=5)
@@ -37,6 +38,8 @@ class _Collection:
     last_frame_id: int = -1
     samples: dict[str, list[VisionSignal]] = field(default_factory=dict)
     stream_changed: bool = False
+    last_capture_ms: int = -1
+    stability_resets: int = 0
 
     @property
     def target(self) -> str | None:
@@ -132,7 +135,7 @@ def target(sid: UUID, cid: UUID, body: Target, state_version: int) -> Progress:
         counts = {label: len(samples) for label, samples in run.samples.items()}
         return Progress(cid=cid, branch=run.branch, target=name,
                         samples=counts[name], required=REQUIRED,
-                        quality={"samples_by_target": counts})
+                        quality={"samples_by_target": counts, "stability_resets": run.stability_resets})
 
 
 def _has_angles(value: Branch) -> bool:
@@ -151,18 +154,43 @@ def record_frame(sid: UUID, signal: VisionSignal) -> None:
             if run.stream_id is not None and run.stream_id != signal.stream_id:
                 run.stream_changed = True
                 continue
+            # Freeze each completed target; further frames belong to its dwell,
+            # not to the next target. Collect five stable gaze samples, rather
+            # than accepting the first five frames after the target changes.
+            samples = run.samples[run.target]
+            if run.branch == "gaze" and len(samples) >= REQUIRED:
+                continue
+            settle_ms = GAZE_SETTLE_MS if run.branch == "gaze" else TARGET_SETTLE_MS
             if (run.state_version != signal.state_version
-                    or signal.captured_at_ms < run.target_started_ms + TARGET_SETTLE_MS
+                    or signal.captured_at_ms < run.target_started_ms + settle_ms
                     or signal.frame_id <= run.last_frame_id
                     or signal.face_count != 1
                     or not _has_angles(signal.head)
                     or not _has_angles(getattr(signal, run.branch))):
+                if run.branch == "gaze" and signal.captured_at_ms >= run.target_started_ms + settle_ms:
+                    samples.clear()
+                    run.stability_resets += 1
                 continue
+            if run.branch == "gaze" and samples and signal.captured_at_ms - run.last_capture_ms > MAX_FRAME_AGE_MS:
+                samples.clear()
+                run.stability_resets += 1
             run.stream_id = signal.stream_id
             run.last_frame_id = signal.frame_id
-            samples = run.samples[run.target]
+            run.last_capture_ms = signal.captured_at_ms
             if len(samples) < REQUIRED * 3:
                 samples.append(signal)
+            if run.branch == "gaze":
+                # Preserve the existing quality thresholds. Remove transition
+                # frames until the consecutive window is stable, then keep
+                # collecting. Instability never advances a target.
+                while len(samples) > 1:
+                    values = [item.gaze for item in samples]
+                    span = max(max(v.yaw_deg for v in values) - min(v.yaw_deg for v in values),
+                               max(v.pitch_deg for v in values) - min(v.pitch_deg for v in values))
+                    if span <= 12:
+                        break
+                    samples.pop(0)
+                    run.stability_resets += 1
 
 
 def finish(sid: UUID, cid: UUID, db: Session, state_version: int) -> CalibrationResult:

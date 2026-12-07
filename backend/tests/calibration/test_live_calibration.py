@@ -52,7 +52,7 @@ def select(sid, run, position):
     return service.target(sid, run.id, Target(event_id=uuid4(), target_id=position), 1)
 
 
-def frame(sid, stream, clock, *, gaze=(0, 0), head=(0, 0), step=800):
+def frame(sid, stream, clock, *, gaze=(0, 0), head=(0, 0), step=1500):
     clock.ms += step
     return VisionSignal(
         session_id=sid, stream_id=stream, frame_id=clock.ms, state_version=1,
@@ -171,3 +171,37 @@ def test_camera_switch_rejects_collection_and_cancel_is_persisted(calibration_db
         assert service.cancel(sid, run.id, db).status == "cancelled"
     with Session(engine) as db:
         assert service.cancel(sid, run.id, db).status == "cancelled"
+
+
+def test_gaze_transition_frames_do_not_advance_until_stable(calibration_db):
+    engine, sid, clock = calibration_db
+    run = begin(sid, "gaze", "screen")
+    stream = uuid4()
+    select(sid, run, "center")
+    # The initial transition/outlier must not poison all five collected frames.
+    service.record_frame(sid, frame(sid, stream, clock, gaze=(35, 0)))
+    for _ in range(4):
+        service.record_frame(sid, frame(sid, stream, clock, gaze=(0, 0)))
+    progress = select(sid, run, "center")
+    assert progress.samples == 4
+    assert progress.quality["stability_resets"] > 0
+    with pytest.raises(ConflictError):
+        select(sid, run, "left")
+    service.record_frame(sid, frame(sid, stream, clock, gaze=(0, 0)))
+    assert select(sid, run, "center").samples == 5
+    service.record_frame(sid, frame(sid, stream, clock, gaze=(40, 0)))
+    assert select(sid, run, "center").samples == 5  # complete window is frozen
+    assert select(sid, run, "left").samples == 0
+
+
+def test_gaze_settle_and_gap_require_fresh_consecutive_samples(calibration_db):
+    engine, sid, clock = calibration_db
+    run = begin(sid, "gaze", "screen")
+    stream = uuid4()
+    select(sid, run, "center")
+    service.record_frame(sid, frame(sid, stream, clock, step=400))
+    assert select(sid, run, "center").samples == 0
+    for _ in range(3): service.record_frame(sid, frame(sid, stream, clock))
+    assert select(sid, run, "center").samples == 3
+    service.record_frame(sid, frame(sid, stream, clock, step=3000))
+    assert select(sid, run, "center").samples == 1
