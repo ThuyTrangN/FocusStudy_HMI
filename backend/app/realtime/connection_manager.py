@@ -21,6 +21,8 @@ class ConnectionManager:
         """Register a new stream. Invalidate and close previous stream for this session."""
         async with self._lock:
             existing = self._active_connections.get(session_id)
+            # Invalidate the old stream before awaiting its transport close.
+            self._active_connections[session_id] = (stream_id, websocket)
             if existing:
                 old_stream_id, old_socket = existing
                 try:
@@ -48,6 +50,10 @@ class ConnectionManager:
             except Exception:
                 return False
         return False
+
+    def is_current(self, session_id: str, stream_id: UUID) -> bool:
+        current = self._active_connections.get(session_id)
+        return current is not None and current[0] == stream_id
 
     def is_connected(self, session_id: str) -> bool:
         """Check if an active WebSocket stream is open for session."""

@@ -1,3 +1,4 @@
+from alembic.script import ScriptDirectory
 """Historical graph fixture; assigning its revision represents its true old graph."""
 from pathlib import Path
 import importlib.util
@@ -51,7 +52,7 @@ def test_known_old_graph_requires_copy_reconciliation(tmp_path,monkeypatch):
         assert db.execute('select count(*) from session_survey_revisions').fetchone()==(0,)
         assert db.execute('pragma integrity_check').fetchall()==[('ok',)]
         assert db.execute('pragma foreign_key_check').fetchall()==[]
-        assert db.execute('select version_num from alembic_version').fetchone()==('evaluation_003',)
+        assert db.execute('select version_num from alembic_version').fetchone()==(ScriptDirectory.from_config(Config('backend/alembic.ini')).get_current_head(),)
     assert source.read_bytes()==before
     with pytest.raises(ValueError,match='new database'):reconcile_copy(source,copy)
     with pytest.raises(ValueError,match='known legacy'):reconcile_copy(copy,tmp_path/'refused.sqlite3')

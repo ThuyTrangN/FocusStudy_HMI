@@ -35,9 +35,15 @@ async def lifespan(app: FastAPI):
 
     app.state.settings = settings
     app.state.engine = open_engine(settings.db)
+    # Load the local vision models once per API process. A missing optional
+    # checkpoint keeps the rest of the application available and is exposed by
+    # /models/status, instead of silently pretending frames were processed.
+    from .modules.vision import service as vision_service
+    vision_service.initialize(settings)
     try:
         yield
     finally:
+        vision_service.close()
         app.state.engine.dispose()
 
 

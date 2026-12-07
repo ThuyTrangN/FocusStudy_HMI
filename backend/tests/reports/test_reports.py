@@ -54,8 +54,10 @@ def test_real_auth_time_csv_and_owner(setup):
     assert r['summary']['paused_ms']==120000
     assert r['summary']['elapsed_ms']==1020000
     assert r['summary']['unknown_ms'] is None
-    assert r['availability']['events']=='not_integrated'
-    assert r['prompt_stats']=={}
+    assert r['availability']['events']=='available'
+    assert r['availability']['support']=='available'
+    assert r['prompt_stats']['eligible']==0
+    assert r['prompt_stats']['shown']==0
     assert 'no-store' in response.headers['cache-control']
     export=client.get(url+'/export.csv'); assert export.status_code==200
     assert export.content.startswith(b'\xef\xbb\xbf')

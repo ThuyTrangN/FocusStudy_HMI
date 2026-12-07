@@ -48,6 +48,9 @@ def ws_setup(tmp_path, monkeypatch):
             headers={"X-CSRF-Token": csrf_token},
         )
         session_id = sess_res.json()["id"]
+        client.post(f"/api/v1/sessions/{session_id}/start", headers={"X-CSRF-Token": csrf_token},
+                    json={"event_id": str(uuid4()), "expected_state_version": 0,
+                          "client_at": datetime.now(timezone.utc).isoformat()})
 
         yield {
             "client": client,
@@ -119,12 +122,13 @@ def test_ws_frame_sequencing_and_late_discard(ws_setup):
         # Discard Hello message
         _ = socket.receive_json()
 
+        socket.send_json({"type": "camera_status", "status": "on"})
         # Send valid Frame 1
         frame_1 = {
             "type": "frame",
             "frame_id": 1,
             "captured_at_ms": 100,
-            "state_version": 0,
+            "state_version": 1,
             "image_base64": "dummybase64data",
         }
         socket.send_json(frame_1)
@@ -140,7 +144,7 @@ def test_ws_frame_sequencing_and_late_discard(ws_setup):
             "type": "frame",
             "frame_id": 2,
             "captured_at_ms": 50,  # Older than 100
-            "state_version": 0,
+            "state_version": 1,
             "image_base64": "dummybase64data",
         }
         socket.send_json(late_frame)
@@ -150,7 +154,7 @@ def test_ws_frame_sequencing_and_late_discard(ws_setup):
             "type": "frame",
             "frame_id": 3,
             "captured_at_ms": 200,
-            "state_version": 0,
+            "state_version": 1,
             "image_base64": "dummybase64data",
         }
         socket.send_json(frame_3)
@@ -185,3 +189,71 @@ def test_ws_reconnect_invalidates_previous_connection(ws_setup):
                 socket_1.receive_json()
             assert exc_info.value.code in (1000, 1001)
 
+
+
+@pytest.mark.parametrize("action", ["off", "finish", "reconnect", "logout"])
+def test_control_invalidates_inflight_before_side_effects(ws_setup, monkeypatch, action):
+    import asyncio
+    import threading
+    import time
+    from backend.app.realtime.coordinator import StreamCoordinator
+    from backend.app.modules.calibration import service as calibration
+    entered, release = threading.Event(), threading.Event()
+    effects = []
+
+    async def blocked(self, frame):
+        entered.set()
+        await asyncio.to_thread(release.wait, 5)
+        return self._invalid(frame, ["no_face"])
+
+    monkeypatch.setattr(StreamCoordinator, "_infer", blocked)
+    monkeypatch.setattr(calibration, "record_frame", lambda *a: effects.append("calibration"))
+    monkeypatch.setattr(StreamCoordinator, "_update_support", lambda *a: effects.append("support"))
+    client, sid = ws_setup["client"], ws_setup["session_id"]
+    with client.websocket_connect(f"/api/v1/sessions/{sid}/stream", headers={"origin": "http://localhost:8082"}) as ws:
+        ws.receive_json()
+        ws.send_json({"type": "camera_status", "status": "on"})
+        ws.send_json({"type": "frame", "frame_id": 10, "state_version": 1,
+                      "captured_at_ms": int(time.time()*1000), "image_base64": "unused"})
+        assert entered.wait(2)
+        # Receiver must answer while inference is still blocked.
+        ws.send_json({"type": "heartbeat", "sequence": 7})
+        assert ws.receive_json() == {"type": "heartbeat_ack", "sequence": 7}
+        if action == "off":
+            ws.send_json({"type": "camera_status", "status": "off"})
+        elif action == "reconnect":
+            with client.websocket_connect(f"/api/v1/sessions/{sid}/stream", headers={"origin": "http://localhost:8082"}) as other:
+                assert other.receive_json()["type"] == "hello"
+                release.set()
+            assert effects == []
+            return
+        else:
+            csrf = client.cookies.get("csrf_token")
+            path = f"/api/v1/sessions/{sid}/finish" if action == "finish" else "/api/v1/auth/logout"
+            body = {"event_id": str(uuid4()), "expected_state_version": 1, "client_at": datetime.now(timezone.utc).isoformat()}
+            assert client.post(path, json=body, headers={"X-CSRF-Token": csrf}).status_code in (200,204)
+        release.set()
+        ws.send_json({"type": "heartbeat", "sequence": 8})
+        assert ws.receive_json() == {"type": "heartbeat_ack", "sequence": 8}
+    assert effects == []
+
+
+def test_uncalibrated_angles_do_not_record_events_and_suppression_can_retry(monkeypatch):
+    from backend.app.realtime.coordinator import StreamCoordinator
+    from backend.app.modules.vision.schemas import VisionSignal, Head, Branch
+    from backend.app.modules.calibration import service as calibration
+    c = StreamCoordinator(uuid4(), uuid4(), engine=object())
+    events, attempts = [], []
+    monkeypatch.setattr(c, "_record_observation", lambda *a: events.append(a[0]))
+    monkeypatch.setattr(c, "_close_observation", lambda *a: None)
+    monkeypatch.setattr(calibration, "head_baseline", lambda _: (0, 0))
+    monkeypatch.setattr(c, "_persist_prompt", lambda reason: attempts.append(reason) or len(attempts)>1)
+    def signal(t, calibrated):
+        return VisionSignal(session_id=c.session_id,stream_id=c.stream_id,frame_id=t,state_version=1,
+            captured_at_ms=t,processed_at=datetime.now(timezone.utc),face_count=1,
+            head=Head(valid=True,calibrated=calibrated,reasons=[],yaw_deg=40,pitch_deg=0,roll_deg=0),
+            gaze=Branch(valid=False,calibrated=False,reasons=[],yaw_deg=None,pitch_deg=None))
+    for t in (1000,10000): c._update_support(signal(t, False))
+    assert events == [] and attempts == []
+    for t in (11000,20000,21000,22000): c._update_support(signal(t, True))
+    assert len(attempts)==2  # blocked once, retry succeeds, then deduplicated

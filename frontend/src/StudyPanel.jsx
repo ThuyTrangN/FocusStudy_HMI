@@ -12,6 +12,7 @@ import {
 import DocumentsPanel from "./DocumentsPanel";
 import PdfViewer from "./PdfViewer";
 import { useInteractionTracking } from "./useInteractionTracking";
+import WebcamSupport from "./WebcamSupport";
 export default function StudyPanel({
   sessionId,
   onOpen,
@@ -149,6 +150,9 @@ export default function StudyPanel({
     };
   }, [sessionId, pending]);
   async function command(action, retry = false) {
+    const requested = retry ? pending?.action : action;
+    if (["pause", "break", "finish", "cancel"].includes(requested))
+      window.dispatchEvent(new CustomEvent("focusstudy:stop-camera", { detail: { sessionId } }));
     await run(async () => {
       const s = retry ? null : await api("/sessions/" + sessionId);
       if (s) accept(s);
@@ -380,6 +384,7 @@ export default function StudyPanel({
             </p>
           )}
           <p className="muted" aria-label="Trạng thái thu tương tác">{tracking.message} Thao tác bên trong trình đọc PDF hoặc tab riêng không được trang này quan sát đầy đủ.</p>
+          <WebcamSupport key={snapshot.id} api={api} snapshot={snapshot} onSnapshot={accept} />
           <div className="study-grid">
             <div>
               <section className="card">

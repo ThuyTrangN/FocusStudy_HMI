@@ -86,13 +86,15 @@ def client(tmp_path, monkeypatch):
 def test_startup_and_contracts(client):
     assert client.get("/docs").status_code == 200
     assert client.get("/api/v1/health").json() == {"status": "ok"}
-    branch = {"ready": False, "reason": "not_integrated"}
-    assert client.get("/api/v1/models/status").json() == {"head": branch, "gaze": branch}
+    readiness = client.get("/api/v1/models/status").json()
+    assert readiness["head"]["ready"] is False
+    assert readiness["gaze"]["ready"] is False
+    assert readiness["head"]["reason"] and readiness["gaze"]["reason"]
     paths = client.get("/openapi.json").json()["paths"]
     for line in EXPECTED.strip().splitlines():
         method, path = line.split()
         spec = paths["/api/v1" + path][method.lower()]
-        if path not in ("/health", "/models/status") and not (path.startswith("/evaluations") or path.endswith(("/annotations", "/interactions", "/survey"))):
+        if path not in ("/health", "/models/status") and not (path.startswith(("/evaluations", "/sessions/{sid}/calibrations", "/sessions/{sid}/support", "/sessions/{sid}/prompts")) or path.endswith(("/annotations", "/interactions", "/survey"))):
             assert "501" in spec["responses"]
 
 
@@ -105,8 +107,8 @@ def test_db_dependency(client):
     dependency.close()
 
 
-def test_stubs_for_pending_modules(client):
-    """Remaining partner modules (Linh, Kha) continue to return 501 NOT_IMPLEMENTED."""
+def test_integrated_calibration_and_support_require_owned_session(client):
+    """Calibration and Support are implemented and reject unknown sessions."""
     client.post(
         "/api/v1/auth/register",
         json={"email": "scaffold@example.org", "name": "Scaffold", "password": "password123"},
@@ -160,9 +162,9 @@ def test_stubs_for_pending_modules(client):
 
         response = client.request(method, url, json=body, headers=headers)
 
-        assert response.status_code == 501, (line, response.text)
+        assert response.status_code == 404, (line, response.text)
         error = response.json()["error"]
-        assert error["code"] == "NOT_IMPLEMENTED"
+        assert error["code"] == "NOT_FOUND"
         assert UUID(error["request_id"])
         assert isinstance(error["details"], dict)
         assert error["message"]

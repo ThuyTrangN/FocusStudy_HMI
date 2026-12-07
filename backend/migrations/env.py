@@ -6,11 +6,14 @@ Registers all core ORM models with Base.metadata to enable schema management.
 from alembic import context
 from backend.app.core.config import Settings
 from backend.app.core.database import Base, open_engine
+# Import support mappings so their tables are included in autogeneration.
+from backend.app.modules.support import models as support_models  # noqa: F401
 
 # Import models so Base.metadata is fully populated
 import backend.app.modules.auth.models  # noqa: F401
 import backend.app.modules.sessions.models  # noqa: F401
 import backend.app.modules.support.models  # noqa: F401
+import backend.app.modules.behavior.models  # noqa: F401
 import backend.app.modules.evaluation.models
 import backend.app.modules.documents.models  # noqa: F401
 
