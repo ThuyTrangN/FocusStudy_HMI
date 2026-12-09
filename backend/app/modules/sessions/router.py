@@ -5,11 +5,12 @@ document attachment, multi-document linking, and study data cleanup.
 """
 
 from uuid import UUID
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.orm import Session
 
 from . import service
-from .schemas import CreateSession, DocumentCommand, SessionDocumentList, SessionSnapshot, Status
+from .schemas import (CreateSession, DocumentCommand, SessionDocumentList, SessionSnapshot, Status,
+                      ReadingPosition, ReadingPositionUpdate)
 from ..auth.models import UserModel
 from ...core.contracts import Command, Page
 from ...core.database import get_db
@@ -184,3 +185,23 @@ def select_active_document(
 ) -> SessionDocumentList:
     """Set which linked PDF is currently being read."""
     return service.select_active_document(sid=sid, did=did, user=user, db=db)
+
+
+@router.get("/sessions/{sid}/documents/{did}/position", response_model=ReadingPosition)
+def reading_position(
+    sid: UUID, did: UUID, response: Response,
+    user: UserModel = Depends(require_identity),
+    db: Session = Depends(get_db),
+) -> ReadingPosition:
+    response.headers["Cache-Control"] = "private, no-store"
+    return service.get_reading_position(sid, did, user, db)
+
+
+@router.put("/sessions/{sid}/documents/{did}/position", response_model=ReadingPosition)
+def save_reading_position(
+    sid: UUID, did: UUID, body: ReadingPositionUpdate, response: Response,
+    user: UserModel = Depends(require_identity),
+    db: Session = Depends(get_db),
+) -> ReadingPosition:
+    response.headers["Cache-Control"] = "private, no-store"
+    return service.save_reading_position(sid, did, body, user, db)

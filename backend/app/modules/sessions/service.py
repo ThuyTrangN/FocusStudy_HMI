@@ -478,3 +478,57 @@ def delete_study_data(user: UserModel, db: Session) -> None:
 
     db.execute(text("DELETE FROM evaluations WHERE owner_id = :owner_id"), {"owner_id": user.id})
     db.commit()
+
+
+# -- Reading position --------------------------------------------------------
+
+def _position_context(sid, did, user, db):
+    repo = Repository(db)
+    session = _require_session(repo, sid, user)
+    document = documents_service.get_owned_document(db, user.id, did)
+    if not repo.get_session_document_link(str(sid), str(did)):
+        raise NotFoundError(message="Tài liệu chưa được liên kết với phiên học này.")
+    return session, document
+
+
+def _position_response(sid, did, row):
+    from .schemas import ReadingPosition
+    updated = row.updated_at if row else None
+    if updated is not None and updated.tzinfo is None:
+        updated = updated.replace(tzinfo=timezone.utc)
+    return ReadingPosition(
+        session_id=sid, document_id=did,
+        page_number=row.page_number if row else 1,
+        zoom=row.zoom if row else 100,
+        updated_at=updated,
+    )
+
+
+def get_reading_position(sid, did, user, db):
+    from . import positions
+    _position_context(sid, did, user, db)
+    return _position_response(sid, did, positions.get(db, str(sid), str(did)))
+
+
+def save_reading_position(sid, did, body, user, db):
+    from . import positions
+    from ...core.errors import AppError
+
+    # Acquire the SQLite writer lock before checking link/state. A concurrent
+    # unlink/delete/finish cannot commit between this check and the write.
+    positions.begin_write(db)
+    session, document = _position_context(sid, did, user, db)
+    _require_mutable(session)
+    if body.page_number > document.page_count:
+        raise AppError(
+            code="VALIDATION_ERROR", status_code=422,
+            message="Trang đọc vượt quá số trang của tài liệu.",
+            details={"field": "page_number", "page_count": document.page_count},
+        )
+    row = positions.upsert(
+        db, str(sid), str(did), body.page_number, body.zoom,
+        datetime.now(timezone.utc),
+    )
+    result = _position_response(sid, did, row)
+    db.commit()
+    return result

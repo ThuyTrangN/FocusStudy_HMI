@@ -67,3 +67,13 @@ GET admin list/detail/summary/CSV và history đều require_admin. Filter, curs
 ## 24/11/2026 — Reports cutoff và PDF hiện liên kết
 
 GET report thêm state_version, linked_documents[{document_id,filename,linked_at}], documents_scope=currently_linked, documents_queried_at. GET events nhận as_of UTC và expected_state_version tùy chọn, response thêm as_of/state_version; cursor mới khóa cutoff/version/sid/type/start/id. Cursor cũ/sai422; version đổi409. Timeline thêm source_end_open để phân biệt nguồn mở được chiếu tới cutoff. CSV vẫn final-only, availability/null và escaping giữ nguyên; trường tài liệu không phải snapshot PDF tại ended_at. Chi tiết reports-handoff.md. Không thay interaction API hoặc consent; frontend tracker đang tắt, thiết kế chưa duyệt ở interaction-tracking-scope.md.
+
+
+## 09/12/2026 — Vị trí đọc PDF (BE)
+
+GET/PUT /sessions/{sid}/documents/{did}/position (đều dưới /api/v1).
+PUT nhận {page_number: integer strict >=1, zoom: integer strict 25..400}; trang không vượt page_count.
+GET/PUT trả session_id, document_id, page_number, zoom, updated_at UTC; chưa lưu là trang1/zoom100/updated_at=null và không tạo row.
+Kiểm tra owner phiên, owner PDF và liên kết. GET cho terminal; PUT terminal409 SESSION_TERMINATED; thiếu/sai owner/link404; input422. PUT có CSRF.
+Upsert theo (sid,did), giống nội dung giữ timestamp; không tăng state_version/chọn PDF/ghi thời gian.
+FK composite vào session_documents cascade khi unlink/delete. Chi tiết và giới hạn FE native: [pdf-reading-position-handoff.md](pdf-reading-position-handoff.md).
