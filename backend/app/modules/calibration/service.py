@@ -308,6 +308,13 @@ def _verify(sid: UUID, branch: BranchName, result: CalibrationResult | None,
     })
 
 
+def invalidate_stream(sid: UUID) -> None:
+    """Force baseline re-verification after camera off/on or reconnect."""
+    with _lock:
+        _streams.pop((sid, "head"), None)
+        _streams.pop((sid, "gaze"), None)
+
+
 def apply_calibration(sid: UUID, signal: VisionSignal) -> VisionSignal:
     age_ms = int(time.time() * 1000) - signal.captured_at_ms
     if signal.session_id != sid or not 0 <= age_ms <= MAX_FRAME_AGE_MS:
