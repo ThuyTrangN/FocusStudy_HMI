@@ -77,3 +77,16 @@ GET/PUT trả session_id, document_id, page_number, zoom, updated_at UTC; chưa 
 Kiểm tra owner phiên, owner PDF và liên kết. GET cho terminal; PUT terminal409 SESSION_TERMINATED; thiếu/sai owner/link404; input422. PUT có CSRF.
 Upsert theo (sid,did), giống nội dung giữ timestamp; không tăng state_version/chọn PDF/ghi thời gian.
 FK composite vào session_documents cascade khi unlink/delete. Chi tiết và giới hạn FE native: [pdf-reading-position-handoff.md](pdf-reading-position-handoff.md).
+
+
+## 10/12/2026 — Xử lý góp ý quản trị
+GET/PATCH /admin/sessions/{sid}/survey/review và /admin/evaluations/{eid}/survey/review, dưới /api/v1.
+Require_admin; PATCH có CSRF, bắt buộc source_token và ít nhất một trong internal_note/viewed/handled.
+Ghi chú max2000, "" xóa; omitted giữ nguyên; null từ chối. viewed/handled độc lập.
+Review tách payload participant, gắn revision+hash và giữ snapshot cũ; source đổi trả409 SURVEY_CHANGED khi PATCH token cũ.
+GET /review/history cho từng target trả snapshot xử lý cũ; detail admin thêm feedback_reviews.
+Migration20261210_01 nối20261209_01; không backfill trạng thái. Chi tiết [admin-feedback-review-handoff.md](admin-feedback-review-handoff.md).
+
+
+## 10/12/2026 — CSV quản trị chọn nhóm
+GET /admin/evaluations/export.csv hỗ trợ groups lặp: sessions/surveys/feedback. Không truyền giữ 18 cột CSV cũ; query rỗng/lạ/lặp422. Format mới một dòng mỗi buổi, cột JSON theo nhóm; góp ý participant và admin review tách cột, không xuất revision cũ. Giữ quyền và filters/caps; thiếu actual duration là null, không dùng kế hoạch. Không migration mới. Hợp đồng cột và ví dụ: [admin-selected-export-handoff.md](admin-selected-export-handoff.md).
