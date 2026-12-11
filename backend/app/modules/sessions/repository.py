@@ -13,6 +13,11 @@ from .models import CommandModel, SessionDocumentModel, SessionIntervalModel, St
 from ..support.models import SupportStateModel
 
 
+def _escape_like(value: str) -> str:
+    """Escape SQL LIKE wildcards (%, _, \\) for literal substring matching."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 class Repository:
     """Session repository sharing the caller's transaction."""
 
@@ -43,34 +48,78 @@ class Repository:
         stmt = select(StudySessionModel).where(StudySessionModel.id == session_id)
         return self.session.scalar(stmt)
 
-    def list_sessions_for_user(
+    def list_sessions_filtered(
         self,
         user_id: str,
-        cursor: str | None,
-        limit: int,
-        status: str | None = None,
-    ) -> tuple[list[StudySessionModel], str | None]:
-        """List sessions for a user with cursor pagination ordered by created_at DESC."""
+        *,
+        statuses: list[str] | None = None,
+        q: str | None = None,
+        goal: str | None = None,
+        date_field: str = "created_at",
+        from_utc: datetime | None = None,
+        to_utc: datetime | None = None,
+        to_exclusive: bool = False,
+        as_of: datetime | None = None,
+    ) -> list[StudySessionModel]:
+        """Fetch user's sessions matching search/status/date filters inside a read transaction."""
+        connection = self.session.connection()
+        if not connection.connection.driver_connection.in_transaction:
+            connection.exec_driver_sql("BEGIN")
+
         query = select(StudySessionModel).where(StudySessionModel.owner_id == user_id)
-        if status:
-            query = query.where(StudySessionModel.status == status)
+        if as_of is not None:
+            query = query.where(func.julianday(StudySessionModel.created_at) <= func.julianday(as_of.isoformat()))
+        if statuses:
+            query = query.where(StudySessionModel.status.in_(statuses))
+        if q:
+            pattern = q.strip()
+            if pattern:
+                from sqlalchemy import or_
+                query = query.where(
+                    or_(
+                        StudySessionModel.goal.ilike(f"%{_escape_like(pattern)}%", escape="\\"),
+                        StudySessionModel.id.ilike(f"%{_escape_like(pattern)}%", escape="\\"),
+                    )
+                )
+        if goal:
+            goal_pat = goal.strip()
+            if goal_pat:
+                query = query.where(
+                    StudySessionModel.goal.ilike(f"%{_escape_like(goal_pat)}%", escape="\\")
+                )
 
-        if cursor:
-            try:
-                cursor_dt = datetime.fromisoformat(cursor)
-                query = query.where(StudySessionModel.created_at < cursor_dt)
-            except ValueError:
-                pass
+        col = getattr(StudySessionModel, date_field)
+        if from_utc is not None:
+            query = query.where(col.is_not(None), func.julianday(col) >= func.julianday(from_utc.isoformat()))
+        if to_utc is not None:
+            if to_exclusive:
+                query = query.where(col.is_not(None), func.julianday(col) < func.julianday(to_utc.isoformat()))
+            else:
+                query = query.where(col.is_not(None), func.julianday(col) <= func.julianday(to_utc.isoformat()))
 
-        query = query.order_by(desc(StudySessionModel.created_at)).limit(limit + 1)
-        results = list(self.session.scalars(query).all())
+        query = query.order_by(desc(StudySessionModel.created_at), desc(StudySessionModel.id))
+        return list(self.session.scalars(query).all())
 
-        next_cursor = None
-        if len(results) > limit:
-            next_cursor = results[limit - 1].created_at.isoformat()
-            results = results[:limit]
+    def get_intervals_for_sessions(self, session_ids: list[str]) -> dict[str, list[SessionIntervalModel]]:
+        """Bulk-fetch intervals for a list of session IDs."""
+        if not session_ids:
+            return {}
+        stmt = (
+            select(SessionIntervalModel)
+            .where(SessionIntervalModel.session_id.in_(session_ids))
+            .order_by(SessionIntervalModel.started_at, SessionIntervalModel.id)
+        )
+        grouped: dict[str, list[SessionIntervalModel]] = {sid: [] for sid in session_ids}
+        for row in self.session.scalars(stmt).all():
+            grouped.setdefault(row.session_id, []).append(row)
+        return grouped
 
-        return results, next_cursor
+    def get_support_states_for_sessions(self, session_ids: list[str]) -> dict[str, SupportStateModel]:
+        """Bulk-fetch support states for a list of session IDs."""
+        if not session_ids:
+            return {}
+        stmt = select(SupportStateModel).where(SupportStateModel.session_id.in_(session_ids))
+        return {row.session_id: row for row in self.session.scalars(stmt).all()}
 
     def create_study_session(
         self,

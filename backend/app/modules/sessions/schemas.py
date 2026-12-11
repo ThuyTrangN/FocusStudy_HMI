@@ -6,6 +6,17 @@ from ...core.contracts import Command, UTC, Model
 Activity = Literal["reading", "exercise", "watching"]
 Condition = Literal["A", "B"]
 Status = Literal["ready", "running", "paused", "break", "completed", "cancelled"]
+SessionSortBy = Literal[
+    "created_at",
+    "started_at",
+    "ended_at",
+    "planned_duration_ms",
+    "active_ms",
+    "goal",
+    "status",
+]
+SortOrder = Literal["asc", "desc"]
+DateField = Literal["created_at", "started_at", "ended_at"]
 
 
 class CreateSession(Model):

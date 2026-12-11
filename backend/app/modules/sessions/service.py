@@ -6,6 +6,8 @@ multi-document linking (session_documents), and library-delete hooks.
 """
 
 from datetime import datetime, timezone
+import base64
+import hashlib
 import json
 from uuid import UUID, uuid4
 
@@ -18,10 +20,13 @@ from .repository import Repository
 from .schemas import (
     Capabilities,
     CreateSession,
+    DateField,
     DocumentCommand,
     SessionDocumentItem,
     SessionDocumentList,
     SessionSnapshot,
+    SessionSortBy,
+    SortOrder,
     Status,
     SupportState,
 )
@@ -34,8 +39,8 @@ from .session_rules import (
 from ..auth.models import UserModel
 from ..support.models import SupportStateModel
 from ...core.contracts import Command, Page
-from ...core.errors import ConflictError, ForbiddenError, NotFoundError
-from ...core.timezones import ensure_utc
+from ...core.errors import AppError, ConflictError, ForbiddenError, NotFoundError
+from ...core.timezones import ensure_utc, parse_filter_bound, resolve_timezone
 from ..documents import service as documents_service
 
 
@@ -180,27 +185,172 @@ def create(body: CreateSession, user: UserModel, db: Session) -> SessionSnapshot
     return build_snapshot(study_session, [], support_record, now)
 
 
+def _history_fingerprint(payload: dict) -> str:
+    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _sort_value(snap: SessionSnapshot, sort_by: SessionSortBy):
+    """Extract comparable (is_null, value, id) key components for deterministic sorting."""
+    if sort_by in ("created_at", "started_at", "ended_at"):
+        dt = getattr(snap, sort_by)
+        return (dt is None, ensure_utc(dt).isoformat() if dt is not None else "", str(snap.id))
+    if sort_by in ("planned_duration_ms", "active_ms"):
+        return (False, int(getattr(snap, sort_by)), str(snap.id))
+    if sort_by == "goal":
+        return (False, snap.goal.lower(), str(snap.id))
+    return (False, snap.status, str(snap.id))
+
+
+def _is_after_cursor(
+    snap: SessionSnapshot,
+    after_key: list,
+    sort_by: SessionSortBy,
+    sort_order: SortOrder,
+) -> bool:
+    """Return True if `snap` strictly follows `after_key = [is_null, val, id]` in sort order."""
+    is_null, val, sid = _sort_value(snap, sort_by)
+    c_null, c_val, c_id = after_key[0], after_key[1], after_key[2]
+    if is_null != c_null:
+        # Nulls are always placed at the end regardless of asc/desc
+        return is_null and not c_null
+    if is_null and c_null:
+        return sid > c_id if sort_order == "asc" else sid < c_id
+    if val != c_val:
+        return val > c_val if sort_order == "asc" else val < c_val
+    return sid > c_id if sort_order == "asc" else sid < c_id
+
+
+def _sort_snapshots(
+    snapshots: list[SessionSnapshot],
+    sort_by: SessionSortBy,
+    sort_order: SortOrder,
+) -> list[SessionSnapshot]:
+    """Sort snapshots deterministically with NULLs last and `id` tie-breaker."""
+    non_null = [s for s in snapshots if not _sort_value(s, sort_by)[0]]
+    nulls = [s for s in snapshots if _sort_value(s, sort_by)[0]]
+    reverse = sort_order == "desc"
+    non_null.sort(key=lambda s: (_sort_value(s, sort_by)[1], str(s.id)), reverse=reverse)
+    nulls.sort(key=lambda s: str(s.id), reverse=reverse)
+    return non_null + nulls
+
+
 def list_sessions(
-    cursor: str | None,
-    limit: int,
-    status: Status | None,
+    cursor: str | None = None,
+    limit: int = 20,
+    status: list[Status] | Status | None = None,
+    *,
+    q: str | None = None,
+    goal: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    date_field: DateField = "created_at",
+    tz: str | None = None,
+    sort_by: SessionSortBy = "created_at",
+    sort_order: SortOrder = "desc",
+    default_timezone: str = "Asia/Ho_Chi_Minh",
     user: UserModel,
     db: Session,
 ) -> Page[SessionSnapshot]:
-    """List sessions owned by current user with cursor pagination."""
+    """List sessions owned by current user with search, filters, sorting, and stable cursor pagination."""
+    if not 1 <= limit <= 100:
+        raise AppError("INVALID_FILTER", "Giới hạn trang phải từ 1 đến 100.", 422)
+
+    if isinstance(status, str):
+        statuses = [status]
+    elif status:
+        statuses = sorted(set(status))
+    else:
+        statuses = None
+
+    tz_label, tz_info = resolve_timezone(tz, default=default_timezone)
+    from_utc = parse_filter_bound(date_from, tz_info, is_upper=False)[0] if date_from else None
+    to_utc, to_exclusive = (
+        parse_filter_bound(date_to, tz_info, is_upper=True) if date_to else (None, False)
+    )
+    if from_utc is not None and to_utc is not None:
+        if (to_exclusive and from_utc >= to_utc) or (not to_exclusive and from_utc > to_utc):
+            raise AppError("INVALID_FILTER", "Khoảng ngày lọc không hợp lệ (từ ngày lớn hơn đến ngày).", 422)
+
+    fingerprint = _history_fingerprint({
+        "statuses": statuses,
+        "q": q.strip() if q else None,
+        "goal": goal.strip() if goal else None,
+        "date_from": date_from.strip() if date_from else None,
+        "date_to": date_to.strip() if date_to else None,
+        "date_field": date_field,
+        "tz": tz_label,
+        "sort_by": sort_by,
+        "sort_order": sort_order,
+    })
+
+    queried_at = datetime.now(timezone.utc)
+    as_of = queried_at
+    after_key: list | None = None
+
+    if cursor:
+        try:
+            payload = json.loads(base64.urlsafe_b64decode(cursor.encode("ascii")).decode("utf-8"))
+            if set(payload) != {"filter", "as_of", "after"}:
+                raise ValueError()
+            if payload["filter"] != fingerprint:
+                raise ValueError()
+            as_of = datetime.fromisoformat(payload["as_of"])
+            if as_of.tzinfo is None or as_of > queried_at:
+                raise ValueError()
+            after = payload["after"]
+            if not isinstance(after, list) or len(after) != 3 or not isinstance(after[0], bool):
+                raise ValueError()
+            UUID(str(after[2]))
+            after_key = after
+        except (ValueError, TypeError, KeyError, UnicodeError):
+            raise AppError(
+                code="INVALID_CURSOR",
+                message="Mã phân trang không hợp lệ hoặc bộ lọc đã thay đổi.",
+                status_code=422,
+            ) from None
+
     repo = Repository(db)
-    now = datetime.now(timezone.utc)
-    sessions, next_cursor = repo.list_sessions_for_user(
-        user_id=user.id, cursor=cursor, limit=limit, status=status
+    sessions = repo.list_sessions_filtered(
+        user_id=user.id,
+        statuses=statuses,
+        q=q,
+        goal=goal,
+        date_field=date_field,
+        from_utc=from_utc,
+        to_utc=to_utc,
+        to_exclusive=to_exclusive,
+        as_of=as_of,
     )
 
-    snapshots: list[SessionSnapshot] = []
-    for s in sessions:
-        intervals = repo.get_intervals(s.id)
-        support = repo.get_support_state(s.id)
-        snapshots.append(build_snapshot(s, intervals, support, now))
+    sids = [s.id for s in sessions]
+    intervals_map = repo.get_intervals_for_sessions(sids)
+    support_map = repo.get_support_states_for_sessions(sids)
 
-    return Page[SessionSnapshot](items=snapshots, next_cursor=next_cursor)
+    snapshots = [
+        build_snapshot(s, intervals_map.get(s.id, []), support_map.get(s.id), as_of)
+        for s in sessions
+    ]
+    ordered = _sort_snapshots(snapshots, sort_by, sort_order)
+
+    if after_key is not None:
+        ordered = [s for s in ordered if _is_after_cursor(s, after_key, sort_by, sort_order)]
+
+    page_items = ordered[:limit]
+    next_cursor: str | None = None
+    if len(ordered) > limit and page_items:
+        last = page_items[-1]
+        is_null, val, sid_str = _sort_value(last, sort_by)
+        token_payload = {
+            "filter": fingerprint,
+            "as_of": as_of.isoformat(),
+            "after": [is_null, val, sid_str],
+        }
+        next_cursor = base64.urlsafe_b64encode(
+            json.dumps(token_payload, separators=(",", ":")).encode("utf-8")
+        ).decode("ascii")
+
+    return Page[SessionSnapshot](items=page_items, next_cursor=next_cursor)
 
 
 def snapshot(sid: UUID, user: UserModel, db: Session) -> SessionSnapshot:
