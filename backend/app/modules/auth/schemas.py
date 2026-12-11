@@ -12,6 +12,9 @@ class Login(Model):
 class Register(Login):
     name: str
 
+class UpdateProfile(Model):
+    name: str
+
 class User(Model):
     id: UUID
     email: str
