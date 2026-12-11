@@ -5,7 +5,7 @@ concurrency state versioning, command idempotency, timer intervals,
 multi-document linking (session_documents), and library-delete hooks.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import base64
 import hashlib
 import json
@@ -20,8 +20,11 @@ from .repository import Repository
 from .schemas import (
     Capabilities,
     CreateSession,
+    DailyStudyStat,
+    DashboardResponse,
     DateField,
     DocumentCommand,
+    PeriodSummary,
     SessionDocumentItem,
     SessionDocumentList,
     SessionSnapshot,
@@ -40,7 +43,14 @@ from ..auth.models import UserModel
 from ..support.models import SupportStateModel
 from ...core.contracts import Command, Page
 from ...core.errors import AppError, ConflictError, ForbiddenError, NotFoundError
-from ...core.timezones import ensure_utc, parse_filter_bound, resolve_timezone
+from ...core.timezones import (
+    day_bounds_utc,
+    ensure_utc,
+    local_date_for,
+    parse_filter_bound,
+    resolve_timezone,
+    week_bounds_utc,
+)
 from ..documents import service as documents_service
 
 
@@ -351,6 +361,161 @@ def list_sessions(
         ).decode("ascii")
 
     return Page[SessionSnapshot](items=page_items, next_cursor=next_cursor)
+
+
+def dashboard(
+    *,
+    tz: str | None = None,
+    days: int = 7,
+    recent_limit: int = 5,
+    as_of: datetime | None = None,
+    default_timezone: str = "Asia/Ho_Chi_Minh",
+    user: UserModel,
+    db: Session,
+) -> DashboardResponse:
+    """Compute user study dashboard strictly from persisted session and interval records."""
+    now = datetime.now(timezone.utc)
+    cutoff = ensure_utc(as_of) if as_of is not None else now
+    if cutoff > now:
+        raise AppError("INVALID_AS_OF", "Mốc thống kê không được ở tương lai.", 422)
+
+    tz_label, tz_info = resolve_timezone(tz, default=default_timezone)
+    local_today = local_date_for(cutoff, tz_info)
+    week_start_date, week_end_date, _, _ = week_bounds_utc(local_today, tz_info)
+
+    repo = Repository(db)
+    sessions = repo.list_sessions_filtered(user_id=user.id, as_of=cutoff)
+    sids = [s.id for s in sessions]
+    intervals_map = repo.get_intervals_for_sessions(sids)
+    support_map = repo.get_support_states_for_sessions(sids)
+
+    all_statuses = ("ready", "running", "paused", "break", "completed", "cancelled")
+    counts_by_status: dict[str, int] = {st: 0 for st in all_statuses}
+
+    # Per-local-day accumulators keyed by `date`
+    day_ms: dict = {}
+    day_sessions: dict = {}
+    day_completed: dict = {}
+    total_active_ms = 0
+
+    def _bucket(d):
+        if d not in day_ms:
+            day_ms[d] = {"active": 0, "paused": 0, "break": 0}
+            day_sessions[d] = set()
+            day_completed[d] = set()
+
+    for s in sessions:
+        counts_by_status[s.status] = counts_by_status.get(s.status, 0) + 1
+        cap = (
+            min(cutoff, ensure_utc(s.ended_at))
+            if s.status in TERMINAL_STATUSES and s.ended_at is not None
+            else cutoff
+        )
+        ivs = intervals_map.get(s.id, [])
+        had_interval = False
+        for iv in ivs:
+            iv_start = ensure_utc(iv.started_at)
+            iv_end = ensure_utc(iv.ended_at) if iv.ended_at is not None else cap
+            iv_end = min(iv_end, cap)
+            if iv_end <= iv_start or iv.kind not in ("active", "paused", "break"):
+                continue
+            had_interval = True
+            if iv.kind == "active":
+                total_active_ms += max(0, int((iv_end - iv_start).total_seconds() * 1000))
+
+            # Split across local calendar day boundaries in tz_info
+            cur_day = local_date_for(iv_start, tz_info)
+            end_day = local_date_for(iv_end - timedelta(microseconds=1), tz_info)
+            while cur_day <= end_day:
+                d_start_utc, d_end_utc = day_bounds_utc(cur_day, tz_info)
+                seg_start = max(iv_start, d_start_utc)
+                seg_end = min(iv_end, d_end_utc)
+                if seg_end > seg_start:
+                    _bucket(cur_day)
+                    seg_ms = max(0, int((seg_end - seg_start).total_seconds() * 1000))
+                    day_ms[cur_day][iv.kind] += seg_ms
+                    day_sessions[cur_day].add(s.id)
+                cur_day += timedelta(days=1)
+
+        if not had_interval:
+            created_day = local_date_for(ensure_utc(s.created_at), tz_info)
+            _bucket(created_day)
+            day_sessions[created_day].add(s.id)
+
+        if s.status == "completed" and s.ended_at is not None:
+            comp_day = local_date_for(ensure_utc(s.ended_at), tz_info)
+            _bucket(comp_day)
+            day_completed[comp_day].add(s.id)
+
+    def _period_summary(target_days: list) -> PeriodSummary:
+        a = sum(day_ms[d]["active"] for d in target_days if d in day_ms)
+        p = sum(day_ms[d]["paused"] for d in target_days if d in day_ms)
+        b = sum(day_ms[d]["break"] for d in target_days if d in day_ms)
+        s_ids: set[str] = set()
+        c_ids: set[str] = set()
+        for d in target_days:
+            if d in day_sessions:
+                s_ids.update(day_sessions[d])
+            if d in day_completed:
+                c_ids.update(day_completed[d])
+        return PeriodSummary(
+            active_ms=a,
+            paused_ms=p,
+            break_ms=b,
+            session_count=len(s_ids),
+            completed_count=len(c_ids),
+        )
+
+    today_summary = _period_summary([local_today])
+    week_days = [
+        week_start_date + timedelta(days=i)
+        for i in range((local_today - week_start_date).days + 1)
+    ]
+    week_summary = _period_summary(week_days)
+    rolling_7d_days = [local_today - timedelta(days=i) for i in range(6, -1, -1)]
+    rolling_7d_active_ms = sum(day_ms[d]["active"] for d in rolling_7d_days if d in day_ms)
+
+    chart_days = [local_today - timedelta(days=i) for i in range(days - 1, -1, -1)]
+    daily_stats = [
+        DailyStudyStat(
+            date=d.isoformat(),
+            active_ms=day_ms[d]["active"] if d in day_ms else 0,
+            paused_ms=day_ms[d]["paused"] if d in day_ms else 0,
+            break_ms=day_ms[d]["break"] if d in day_ms else 0,
+            session_count=len(day_sessions[d]) if d in day_sessions else 0,
+            completed_count=len(day_completed[d]) if d in day_completed else 0,
+        )
+        for d in chart_days
+    ]
+
+    snapshots = [
+        build_snapshot(s, intervals_map.get(s.id, []), support_map.get(s.id), cutoff)
+        for s in sessions
+    ]
+    recent_sessions = snapshots[:recent_limit]
+    resumable_sessions = [
+        snap for snap in snapshots if snap.status in ("ready", "running", "paused", "break")
+    ]
+
+    return DashboardResponse(
+        timezone=tz_label,
+        as_of=cutoff,
+        local_date=local_today.isoformat(),
+        week_start=week_start_date.isoformat(),
+        week_end=week_end_date.isoformat(),
+        today_active_ms=today_summary.active_ms,
+        week_active_ms=week_summary.active_ms,
+        rolling_7d_active_ms=rolling_7d_active_ms,
+        today=today_summary,
+        this_week=week_summary,
+        daily_stats=daily_stats,
+        total_sessions=len(sessions),
+        counts_by_status=counts_by_status,
+        total_active_ms=total_active_ms,
+        recent_sessions=recent_sessions,
+        resumable_session=resumable_sessions[0] if resumable_sessions else None,
+        resumable_sessions=resumable_sessions,
+    )
 
 
 def snapshot(sid: UUID, user: UserModel, db: Session) -> SessionSnapshot:

@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from . import service
 from .schemas import (
     CreateSession,
+    DashboardResponse,
     DateField,
     DocumentCommand,
     SessionDocumentList,
@@ -21,7 +22,7 @@ from .schemas import (
 )
 from ..auth.models import UserModel
 from ...core.config import Settings
-from ...core.contracts import Command, Page
+from ...core.contracts import Command, Page, UTC
 from ...core.database import get_db
 from ...core.dependencies import get_settings, require_identity
 from ...core.errors import STUB_RESPONSES
@@ -69,6 +70,28 @@ def list_sessions(
         tz=tz,
         sort_by=sort_by,
         sort_order=sort_order,
+        default_timezone=settings.stats_timezone,
+        user=user,
+        db=db,
+    )
+
+
+@router.get("/sessions/dashboard", status_code=200)
+def dashboard(
+    tz: str | None = Query(None, max_length=64),
+    days: int = Query(7, ge=1, le=90),
+    recent_limit: int = Query(5, ge=1, le=20),
+    as_of: UTC | None = None,
+    user: UserModel = Depends(require_identity),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> DashboardResponse:
+    """Return user study dashboard with today/week durations, daily breakdown, counts, recent and resumable sessions."""
+    return service.dashboard(
+        tz=tz,
+        days=days,
+        recent_limit=recent_limit,
+        as_of=as_of,
         default_timezone=settings.stats_timezone,
         user=user,
         db=db,
