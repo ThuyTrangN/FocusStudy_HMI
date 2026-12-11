@@ -38,6 +38,9 @@ class SessionSnapshot(CreateSession):
     active_ms: NonNegativeInt
     paused_ms: NonNegativeInt
     break_ms: NonNegativeInt
+    created_at: UTC
+    started_at: UTC | None = None
+    ended_at: UTC | None = None
     server_time: UTC
     support: SupportState
 

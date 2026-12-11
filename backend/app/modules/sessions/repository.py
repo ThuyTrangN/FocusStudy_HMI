@@ -19,6 +19,12 @@ class Repository:
     def __init__(self, session: Session):
         self.session = session
 
+    def begin_write(self) -> None:
+        """Serialize SQLite write transactions before state-version/lifecycle checks."""
+        connection = self.session.connection()
+        if not connection.connection.driver_connection.in_transaction:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+
     # -- Study sessions -------------------------------------------------------
 
     def get_open_session_for_user(self, user_id: str) -> StudySessionModel | None:

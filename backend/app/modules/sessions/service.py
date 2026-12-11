@@ -9,7 +9,8 @@ from datetime import datetime, timezone
 import json
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .models import SessionDocumentModel, SessionIntervalModel, StudySessionModel
@@ -34,6 +35,7 @@ from ..auth.models import UserModel
 from ..support.models import SupportStateModel
 from ...core.contracts import Command, Page
 from ...core.errors import ConflictError, ForbiddenError, NotFoundError
+from ...core.timezones import ensure_utc
 from ..documents import service as documents_service
 
 
@@ -67,16 +69,19 @@ def build_snapshot(
     now: datetime,
 ) -> SessionSnapshot:
     """Build a complete SessionSnapshot adhering to contracts and calculating live durations."""
-    active_ms, paused_ms, break_ms = compute_durations(intervals, now)
+    effective_now = (
+        ensure_utc(session.ended_at)
+        if session.status in TERMINAL_STATUSES and session.ended_at is not None
+        else now
+    )
+    active_ms, paused_ms, break_ms = compute_durations(intervals, effective_now)
 
     from ..vision.service import status as vision_status
     readiness = vision_status()
     capabilities = Capabilities(head=readiness.head.ready, gaze=readiness.gaze.ready)
 
     def to_utc(dt: datetime | None) -> datetime | None:
-        if dt is not None and dt.tzinfo is None:
-            return dt.replace(tzinfo=timezone.utc)
-        return dt
+        return ensure_utc(dt) if dt is not None else None
 
     support = SupportState(
         enabled=bool(support_record.enabled) if support_record else True,
@@ -100,9 +105,20 @@ def build_snapshot(
         active_ms=active_ms,
         paused_ms=paused_ms,
         break_ms=break_ms,
+        created_at=ensure_utc(session.created_at),
+        started_at=to_utc(session.started_at),
+        ended_at=to_utc(session.ended_at),
         server_time=now,
         support=support,
     )
+
+
+def _fill_snapshot_timestamps(data: dict, session: StudySessionModel) -> dict:
+    """Backfill created_at/started_at/ended_at for legacy cached command snapshots."""
+    data.setdefault("created_at", ensure_utc(session.created_at).isoformat())
+    data.setdefault("started_at", ensure_utc(session.started_at).isoformat() if session.started_at else None)
+    data.setdefault("ended_at", ensure_utc(session.ended_at).isoformat() if session.ended_at else None)
+    return data
 
 
 # -- CRUD ---------------------------------------------------------------------
@@ -110,6 +126,7 @@ def build_snapshot(
 def create(body: CreateSession, user: UserModel, db: Session) -> SessionSnapshot:
     """Create a new study session, ensuring at most one active session per user."""
     repo = Repository(db)
+    repo.begin_write()
 
     if body.evaluation_id:
         from ..evaluation.service import validate_link
@@ -130,27 +147,34 @@ def create(body: CreateSession, user: UserModel, db: Session) -> SessionSnapshot
     now = datetime.now(timezone.utc)
     session_id = str(uuid4())
 
-    study_session = repo.create_study_session(
-        session_id=session_id,
-        owner_id=user.id,
-        goal=body.goal,
-        planned_duration_ms=body.planned_duration_ms,
-        activity_mode=body.activity_mode,
-        condition=body.condition,
-        document_id=str(body.document_id) if body.document_id else None,
-        evaluation_id=str(body.evaluation_id) if body.evaluation_id else None,
-    )
+    try:
+        study_session = repo.create_study_session(
+            session_id=session_id,
+            owner_id=user.id,
+            goal=body.goal,
+            planned_duration_ms=body.planned_duration_ms,
+            activity_mode=body.activity_mode,
+            condition=body.condition,
+            document_id=str(body.document_id) if body.document_id else None,
+            evaluation_id=str(body.evaluation_id) if body.evaluation_id else None,
+        )
 
-    # Also create the junction link when creating with a document
-    if body.document_id:
-        repo.link_document(session_id, str(body.document_id), now)
+        # Also create the junction link when creating with a document
+        if body.document_id:
+            repo.link_document(session_id, str(body.document_id), now)
 
-    # A/B controls contextual adaptation only; both conditions can receive
-    # the same baseline support prompts.
-    support_enabled = 1
-    support_record = repo.get_or_create_support_state(session_id, enabled=support_enabled)
+        # A/B controls contextual adaptation only; both conditions can receive
+        # the same baseline support prompts.
+        support_enabled = 1
+        support_record = repo.get_or_create_support_state(session_id, enabled=support_enabled)
 
-    db.commit()
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise ConflictError(
+            code="ACTIVE_SESSION_EXISTS",
+            message="Nguoi dung dang co mot phien hoc chua ket thuc.",
+        ) from None
     db.refresh(study_session)
 
     return build_snapshot(study_session, [], support_record, now)
@@ -201,6 +225,7 @@ def execute_lifecycle_command(
 ) -> SessionSnapshot:
     """Execute lifecycle transition command with deduplication and state version check."""
     repo = Repository(db)
+    repo.begin_write()
     session = _require_session(repo, sid, user)
 
     # 1. Command deduplication check
@@ -210,7 +235,7 @@ def execute_lifecycle_command(
 
     if existing_cmd:
         if existing_cmd.payload_hash == payload_hash:
-            data = json.loads(existing_cmd.result_json)
+            data = _fill_snapshot_timestamps(json.loads(existing_cmd.result_json), session)
             return SessionSnapshot.model_validate(data)
         raise ConflictError(
             code="COMMAND_PAYLOAD_MISMATCH",
@@ -262,6 +287,9 @@ def execute_lifecycle_command(
     )
 
     db.commit()
+    if action in ("pause", "break", "finish", "cancel"):
+        from ..calibration import service as calibration_service
+        calibration_service.invalidate_stream(sid)
     return result_snapshot
 
 
@@ -294,6 +322,7 @@ def attach_document(
 ) -> SessionSnapshot:
     """Set or clear the active document_id on a session. Also creates the junction link."""
     repo = Repository(db)
+    repo.begin_write()
     session = _require_session(repo, sid, user)
     _require_mutable(session)
 
@@ -303,7 +332,7 @@ def attach_document(
 
     if existing_cmd:
         if existing_cmd.payload_hash == payload_hash:
-            data = json.loads(existing_cmd.result_json)
+            data = _fill_snapshot_timestamps(json.loads(existing_cmd.result_json), session)
             return SessionSnapshot.model_validate(data)
         raise ConflictError(
             code="COMMAND_PAYLOAD_MISMATCH",
@@ -364,6 +393,7 @@ def list_session_documents(sid: UUID, user: UserModel, db: Session) -> SessionDo
 def add_session_document(sid: UUID, did: UUID, user: UserModel, db: Session) -> SessionDocumentList:
     """Link a PDF to a session. No-op if already linked. Session must be mutable."""
     repo = Repository(db)
+    repo.begin_write()
     session = _require_session(repo, sid, user)
     _require_mutable(session)
 
@@ -376,8 +406,7 @@ def add_session_document(sid: UUID, did: UUID, user: UserModel, db: Session) -> 
         session.state_version += 1
         db.commit()
     else:
-        # Already linked -- idempotent
-        pass
+        db.rollback()
 
     return list_session_documents(sid, user, db)
 
@@ -385,6 +414,7 @@ def add_session_document(sid: UUID, did: UUID, user: UserModel, db: Session) -> 
 def remove_session_document(sid: UUID, did: UUID, user: UserModel, db: Session) -> SessionDocumentList:
     """Unlink a PDF from a session. If it was the active doc, clear document_id."""
     repo = Repository(db)
+    repo.begin_write()
     session = _require_session(repo, sid, user)
     _require_mutable(session)
 
@@ -396,6 +426,8 @@ def remove_session_document(sid: UUID, did: UUID, user: UserModel, db: Session) 
             session.document_id = None
         session.state_version += 1
         db.commit()
+    else:
+        db.rollback()
 
     return list_session_documents(sid, user, db)
 
@@ -403,9 +435,11 @@ def remove_session_document(sid: UUID, did: UUID, user: UserModel, db: Session) 
 def select_active_document(sid: UUID, did: UUID, user: UserModel, db: Session) -> SessionDocumentList:
     """Set the actively-read PDF for a session. The PDF must be linked already."""
     repo = Repository(db)
+    repo.begin_write()
     session = _require_session(repo, sid, user)
     _require_mutable(session)
 
+    documents_service.get_owned_document(db, user.id, did)
     did_str = str(did)
     if not repo.get_session_document_link(session.id, did_str):
         raise NotFoundError(message="Tai lieu chua duoc lien ket voi phien hoc nay.")
@@ -414,6 +448,8 @@ def select_active_document(sid: UUID, did: UUID, user: UserModel, db: Session) -
         session.document_id = did_str
         session.state_version += 1
         db.commit()
+    else:
+        db.rollback()
 
     return list_session_documents(sid, user, db)
 
@@ -456,9 +492,8 @@ def detach_document(db: Session, user_id: str | UUID, document_id: str | UUID) -
 
 def delete_session(sid: UUID, user: UserModel, db: Session) -> None:
     """Delete a single session (cascade), preserving documents."""
-    from ..evaluation.repository import begin_write
-    begin_write(db)
     repo = Repository(db)
+    repo.begin_write()
     session = _require_session(repo, sid, user)
 
     if session.evaluation_id and session.status == "completed":
@@ -468,13 +503,25 @@ def delete_session(sid: UUID, user: UserModel, db: Session) -> None:
             db.delete(final)
     repo.delete_session(session)
     db.commit()
+    from ..calibration import service as calibration_service
+    calibration_service.invalidate_stream(sid)
 
 
 def delete_study_data(user: UserModel, db: Session) -> None:
     """Delete all study sessions and evaluation data for user, keeping account and documents."""
-    from sqlalchemy import text
     repo = Repository(db)
+    repo.begin_write()
+    session_ids = list(
+        db.scalars(select(StudySessionModel.id).where(StudySessionModel.owner_id == user.id)).all()
+    )
     repo.delete_all_study_data_for_user(user.id)
 
-    db.execute(text("DELETE FROM evaluations WHERE owner_id = :owner_id"), {"owner_id": user.id})
+    has_eval = db.execute(
+        text("SELECT 1 FROM sqlite_master WHERE type='table' AND name='evaluations'")
+    ).scalar()
+    if has_eval:
+        db.execute(text("DELETE FROM evaluations WHERE owner_id = :owner_id"), {"owner_id": user.id})
     db.commit()
+    from ..calibration import service as calibration_service
+    for raw_sid in session_ids:
+        calibration_service.invalidate_stream(UUID(raw_sid))
