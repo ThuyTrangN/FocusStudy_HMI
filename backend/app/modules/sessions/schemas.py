@@ -1,6 +1,6 @@
 from uuid import UUID
 from typing import Literal
-from pydantic import PositiveInt, NonNegativeInt
+from pydantic import PositiveInt, NonNegativeInt, Field
 from ...core.contracts import Command, UTC, Model
 
 Activity = Literal["reading", "exercise", "watching"]
@@ -111,3 +111,15 @@ class DashboardResponse(Model):
     recent_sessions: list[SessionSnapshot]
     resumable_session: SessionSnapshot | None = None
     resumable_sessions: list[SessionSnapshot]
+
+class ReadingPositionUpdate(Model):
+    # Strict integers: do not silently truncate floats or accept bool/string.
+    page_number: int = Field(ge=1, strict=True)
+    zoom: int = Field(ge=25, le=400, strict=True)
+
+
+class ReadingPosition(ReadingPositionUpdate):
+    session_id: UUID
+    document_id: UUID
+    # None means default, never persisted; server time is used for saved values.
+    updated_at: UTC | None

@@ -96,3 +96,32 @@ class FinalSurveyRevision(RevisionFields, Base):
     __tablename__ = "evaluation_survey_revisions"
     evaluation_id: Mapped[str] = mapped_column(ForeignKey("evaluation_surveys.evaluation_id", ondelete="CASCADE"), primary_key=True)
     __table_args__ = revision_constraints()
+
+
+class FeedbackReviewFields:
+    source_revision: Mapped[int] = mapped_column(Integer, primary_key=True)
+    source_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    source_payload: Mapped[str] = mapped_column(Text, nullable=False)
+    internal_note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    viewed: Mapped[bool] = mapped_column(Integer, nullable=False, default=0)
+    handled: Mapped[bool] = mapped_column(Integer, nullable=False, default=0)
+    updated_by: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    updated_at: Mapped[str] = mapped_column(String, nullable=False)
+
+
+def review_constraints():
+    return (CheckConstraint("source_revision >= 0"),
+            CheckConstraint("viewed IN (0,1) AND handled IN (0,1)"),
+            CheckConstraint("length(internal_note) <= 2000"))
+
+
+class SessionFeedbackReview(FeedbackReviewFields, Base):
+    __tablename__ = "session_feedback_reviews"
+    session_id: Mapped[str] = mapped_column(ForeignKey("session_surveys.session_id", ondelete="CASCADE"), primary_key=True)
+    __table_args__ = review_constraints()
+
+
+class FinalFeedbackReview(FeedbackReviewFields, Base):
+    __tablename__ = "evaluation_feedback_reviews"
+    evaluation_id: Mapped[str] = mapped_column(ForeignKey("evaluation_surveys.evaluation_id", ondelete="CASCADE"), primary_key=True)
+    __table_args__ = review_constraints()

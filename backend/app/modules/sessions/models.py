@@ -10,6 +10,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     String,
@@ -170,4 +171,27 @@ class CommandModel(Base):
 
     __table_args__ = (
         UniqueConstraint("session_id", "event_id", name="uq_commands_session_event"),
+    )
+
+
+class ReadingPositionModel(Base):
+    """Last reader position, scoped to an existing session-document link."""
+
+    __tablename__ = "session_document_positions"
+
+    session_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    document_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    page_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    zoom: Mapped[int] = mapped_column(Integer, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["session_id", "document_id"],
+            ["session_documents.session_id", "session_documents.document_id"],
+            ondelete="CASCADE",
+            name="fk_reading_position_link",
+        ),
+        CheckConstraint("page_number >= 1", name="ck_reading_position_page"),
+        CheckConstraint("zoom >= 25 AND zoom <= 400", name="ck_reading_position_zoom"),
     )

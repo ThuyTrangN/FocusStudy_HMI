@@ -44,7 +44,7 @@ def test_single_alembic_head_and_full_upgrade(tmp_path, monkeypatch):
     script = ScriptDirectory.from_config(config)
     heads = script.get_heads()
     assert len(heads) == 1
-    assert heads[0] == "20261211_01"
+    assert heads[0] == "20261212_01"
 
     command.upgrade(config, "head")
 
