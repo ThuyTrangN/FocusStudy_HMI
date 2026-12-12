@@ -27,6 +27,14 @@ def _owned(sid: UUID, user: UserModel, db: Session) -> StudySessionModel:
     return row
 
 
+def _require_mutable(session: StudySessionModel) -> None:
+    if session.status in ("completed", "cancelled"):
+        raise ConflictError(
+            "Phiên học đã kết thúc; không thể thao tác hỗ trợ.",
+            code="SESSION_TERMINATED",
+        )
+
+
 def _prompt(row: PromptRow) -> Prompt:
     return Prompt.model_validate({
         "id": row.id, "status": row.status, "reason": row.reason,
@@ -40,7 +48,8 @@ def _prompt(row: PromptRow) -> Prompt:
 @router.put("/sessions/{sid}/support", status_code=200)
 def toggle(sid: UUID, body: Toggle, user: UserModel = Depends(require_identity),
            db: Session = Depends(get_db)) -> SessionSnapshot:
-    _owned(sid, user, db)
+    session = _owned(sid, user, db)
+    _require_mutable(session)
     SupportService(db).toggle(sid, body.enabled)
     db.commit()
     return sessions_service.snapshot(sid, user, db)
@@ -68,7 +77,8 @@ def prompts(sid: UUID, cursor: str | None = None,
 def shown(sid: UUID, pid: UUID, body: Shown,
           user: UserModel = Depends(require_identity),
           db: Session = Depends(get_db)) -> Prompt:
-    _owned(sid, user, db)
+    session = _owned(sid, user, db)
+    _require_mutable(session)
     try:
         row = SupportService(db).acknowledge_shown(sid, pid, body.client_at)
     except LookupError as exc:
@@ -82,6 +92,7 @@ def feedback(sid: UUID, pid: UUID, body: Feedback,
              user: UserModel = Depends(require_identity),
              db: Session = Depends(get_db)) -> FeedbackResult:
     session = _owned(sid, user, db)
+    _require_mutable(session)
     try:
         row, duplicate = SupportService(db).feedback(
             sid, pid, body.choice, body.event_id, condition=session.condition)

@@ -26,6 +26,9 @@ class Report(Model):
     documents_queried_at: UTC | None = None
     goal: str
     status: str
+    created_at: UTC | None = None
+    started_at: UTC | None = None
+    ended_at: UTC | None = None
     as_of: UTC
     is_final: bool
     summary: dict[str, NonNegativeInt | None]

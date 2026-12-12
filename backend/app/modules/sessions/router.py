@@ -9,12 +9,24 @@ from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.orm import Session
 
 from . import service
-from .schemas import (CreateSession, DocumentCommand, SessionDocumentList, SessionSnapshot, Status,
-                      ReadingPosition, ReadingPositionUpdate)
+from .schemas import (
+    CreateSession,
+    ReadingPosition,
+    ReadingPositionUpdate,
+    DashboardResponse,
+    DateField,
+    DocumentCommand,
+    SessionDocumentList,
+    SessionSnapshot,
+    SessionSortBy,
+    SortOrder,
+    Status,
+)
 from ..auth.models import UserModel
-from ...core.contracts import Command, Page
+from ...core.config import Settings
+from ...core.contracts import Command, Page, UTC
 from ...core.database import get_db
-from ...core.dependencies import require_identity
+from ...core.dependencies import get_settings, require_identity
 from ...core.errors import STUB_RESPONSES
 
 router = APIRouter(tags=["sessions"], responses=STUB_RESPONSES)
@@ -32,14 +44,60 @@ def create(
 
 @router.get("/sessions", status_code=200)
 def list_sessions(
-    cursor: str | None = None,
+    cursor: str | None = Query(None, max_length=2048),
     limit: int = Query(20, ge=1, le=100),
-    status: Status | None = None,
+    status: list[Status] | None = Query(None),
+    q: str | None = Query(None, max_length=200),
+    goal: str | None = Query(None, max_length=200),
+    date_from: str | None = Query(None, max_length=64),
+    date_to: str | None = Query(None, max_length=64),
+    date_field: DateField = "created_at",
+    tz: str | None = Query(None, max_length=64),
+    sort_by: SessionSortBy = "created_at",
+    sort_order: SortOrder = "desc",
     user: UserModel = Depends(require_identity),
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ) -> Page[SessionSnapshot]:
-    """List study sessions owned by user."""
-    return service.list_sessions(cursor=cursor, limit=limit, status=status, user=user, db=db)
+    """List study sessions owned by user with search, filters, sorting, and stable pagination."""
+    return service.list_sessions(
+        cursor=cursor,
+        limit=limit,
+        status=status,
+        q=q,
+        goal=goal,
+        date_from=date_from,
+        date_to=date_to,
+        date_field=date_field,
+        tz=tz,
+        sort_by=sort_by,
+        sort_order=sort_order,
+        default_timezone=settings.stats_timezone,
+        user=user,
+        db=db,
+    )
+
+
+@router.get("/sessions/dashboard", status_code=200)
+def dashboard(
+    tz: str | None = Query(None, max_length=64),
+    days: int = Query(7, ge=1, le=90),
+    recent_limit: int = Query(5, ge=1, le=20),
+    as_of: UTC | None = None,
+    user: UserModel = Depends(require_identity),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> DashboardResponse:
+    """Return user study dashboard with today/week durations, daily breakdown, counts, recent and resumable sessions."""
+    return service.dashboard(
+        tz=tz,
+        days=days,
+        recent_limit=recent_limit,
+        as_of=as_of,
+        default_timezone=settings.stats_timezone,
+        user=user,
+        db=db,
+    )
 
 
 @router.get("/sessions/{sid}", status_code=200)

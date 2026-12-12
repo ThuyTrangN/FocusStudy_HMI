@@ -26,6 +26,7 @@ class StreamCoordinator:
         self.session_id, self.stream_id, self.engine = session_id, stream_id, engine
         self.last_frame_id = -1
         self.last_captured_at_ms = -1
+        self._last_state_version = -1
         self._condition: str | None = None
         self._activity_mode = "reading"
         self._candidate: str | None = None
@@ -37,32 +38,38 @@ class StreamCoordinator:
         self._generation = 0
         self.valid_context = lambda frame: True
 
+    def _reset_runtime_state(self, end_ms: int) -> None:
+        self._candidate = self._candidate_since_ms = self._no_face_since_ms = None
+        self._episode_prompted = None
+        self._close_observation(end_ms)
+        detector = getattr(self, "_gaze_detector", None)
+        if detector:
+            detector.reset()
+
     def set_stream_active(self, active: bool) -> None:
         if self._stream_active != active:
             self._stream_active = active
             self._generation += 1
             self._outgoing.clear()
-            self._candidate = self._candidate_since_ms = self._no_face_since_ms = None
-            self._episode_prompted = None
-            self._close_observation(int(time.time() * 1000))
+            self._reset_runtime_state(int(time.time() * 1000))
+            from ..modules.calibration import service as calibration_service
+            calibration_service.invalidate_stream(self.session_id)
 
     async def process_frame(self, frame: Frame, current_state_version: int | None = None) -> Signal | None:
         if not self._stream_active:
             return None
         if current_state_version is not None and frame.state_version != current_state_version:
-            self._candidate = self._candidate_since_ms = self._no_face_since_ms = None
-            self._episode_prompted = None
-            self._close_observation(frame.captured_at_ms)
+            self._reset_runtime_state(frame.captured_at_ms)
             return None
+        if frame.state_version < self._last_state_version:
+            return None
+        if self._last_state_version >= 0 and frame.state_version > self._last_state_version:
+            self._reset_runtime_state(frame.captured_at_ms)
+        self._last_state_version = frame.state_version
         if frame.frame_id <= self.last_frame_id or frame.captured_at_ms < self.last_captured_at_ms:
             return None
         if self.last_captured_at_ms >= 0 and frame.captured_at_ms - self.last_captured_at_ms > 2_000:
-            self._candidate = self._candidate_since_ms = self._no_face_since_ms = None
-            self._episode_prompted = None
-            self._close_observation(self.last_captured_at_ms)
-            detector = getattr(self, "_gaze_detector", None)
-            if detector:
-                detector.reset()
+            self._reset_runtime_state(self.last_captured_at_ms)
         self.last_frame_id, self.last_captured_at_ms = frame.frame_id, frame.captured_at_ms
         generation = self._generation
         if not self.valid_context(frame):
@@ -71,13 +78,16 @@ class StreamCoordinator:
         # No await between this guard and the synchronous side effects. The
         # receiver can invalidate the generation while inference runs in a thread.
         if (generation != self._generation or not self._stream_active
+                or frame.state_version < self._last_state_version
                 or not self.valid_context(frame)):
             return None
         if not 0 <= int(time.time() * 1000) - frame.captured_at_ms <= 2000:
             signal = self._invalid(frame, ["stale"])
         from ..modules.calibration import service as calibration_service
+        from ..modules.behavior import runtime_state
         calibration_service.record_frame(self.session_id, signal)
         signal = calibration_service.apply_calibration(self.session_id, signal)
+        runtime_state.record_signal(self.session_id, signal)
         self._update_support(signal)
         return Signal(type="signal", payload=signal)
 
@@ -93,11 +103,7 @@ class StreamCoordinator:
             rgb = await asyncio.to_thread(self._decode_rgb, frame.image_base64)
             service = vision_service.service_instance()
             if service is None:
-                status = vision_service.status()
-                reasons = ["model_error"]
-                if not status.head.ready:
-                    reasons.append("model_error")
-                return self._invalid(frame, reasons)
+                return self._invalid(frame, ["model_error"])
             signal = await asyncio.to_thread(
                 self._run_model, service, frame, rgb,
                 session_id=self.session_id, stream_id=self.stream_id,

@@ -257,3 +257,25 @@ def test_uncalibrated_angles_do_not_record_events_and_suppression_can_retry(monk
     assert events == [] and attempts == []
     for t in (11000,20000,21000,22000): c._update_support(signal(t, True))
     assert len(attempts)==2  # blocked once, retry succeeds, then deduplicated
+
+
+def test_ws_rejects_terminated_session(ws_setup):
+    """Connecting WebSocket to a finished or cancelled session is rejected with code 1008."""
+    client: TestClient = ws_setup["client"]
+    sid = ws_setup["session_id"]
+    csrf = client.cookies.get("csrf_token")
+    res = client.post(
+        f"/api/v1/sessions/{sid}/finish",
+        json={"event_id": str(uuid4()), "expected_state_version": 1, "client_at": datetime.now(timezone.utc).isoformat()},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert res.status_code == 200
+
+    with pytest.raises(WebSocketDisconnect) as exc_info:
+        with client.websocket_connect(
+            f"/api/v1/sessions/{sid}/stream",
+            headers={"origin": "http://localhost:8082"},
+        ):
+            pass
+    assert exc_info.value.code == 1008
+

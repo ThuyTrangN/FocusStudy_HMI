@@ -109,7 +109,17 @@ class DatabaseSources:
                     type="support_feedback_" + feedback.choice, source="support",
                     start=feedback_time, end=feedback_time, quality=None,
                     calibration_version=None, category="system"))
-        return SourceData(events=events, prompts=records)
+        from ..behavior import runtime_state
+        cov = runtime_state.get_coverage(session_id, as_of=as_of)
+        coverage = (
+            Coverage(
+                head=cov.head_ranges, gaze=cov.gaze_ranges,
+                head_valid=cov.head_valid, head_total=cov.head_total,
+                gaze_valid=cov.gaze_valid, gaze_total=cov.gaze_total,
+            )
+            if cov is not None else None
+        )
+        return SourceData(events=events, coverage=coverage, prompts=records)
 
 def get_sources() -> ReportSources:
     return DatabaseSources()

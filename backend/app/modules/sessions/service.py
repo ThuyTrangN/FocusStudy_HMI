@@ -5,11 +5,14 @@ concurrency state versioning, command idempotency, timer intervals,
 multi-document linking (session_documents), and library-delete hooks.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import base64
+import hashlib
 import json
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .models import SessionDocumentModel, SessionIntervalModel, StudySessionModel
@@ -17,10 +20,16 @@ from .repository import Repository
 from .schemas import (
     Capabilities,
     CreateSession,
+    DailyStudyStat,
+    DashboardResponse,
+    DateField,
     DocumentCommand,
+    PeriodSummary,
     SessionDocumentItem,
     SessionDocumentList,
     SessionSnapshot,
+    SessionSortBy,
+    SortOrder,
     Status,
     SupportState,
 )
@@ -33,7 +42,15 @@ from .session_rules import (
 from ..auth.models import UserModel
 from ..support.models import SupportStateModel
 from ...core.contracts import Command, Page
-from ...core.errors import ConflictError, ForbiddenError, NotFoundError
+from ...core.errors import AppError, ConflictError, ForbiddenError, NotFoundError
+from ...core.timezones import (
+    day_bounds_utc,
+    ensure_utc,
+    local_date_for,
+    parse_filter_bound,
+    resolve_timezone,
+    week_bounds_utc,
+)
 from ..documents import service as documents_service
 
 
@@ -67,16 +84,19 @@ def build_snapshot(
     now: datetime,
 ) -> SessionSnapshot:
     """Build a complete SessionSnapshot adhering to contracts and calculating live durations."""
-    active_ms, paused_ms, break_ms = compute_durations(intervals, now)
+    effective_now = (
+        ensure_utc(session.ended_at)
+        if session.status in TERMINAL_STATUSES and session.ended_at is not None
+        else now
+    )
+    active_ms, paused_ms, break_ms = compute_durations(intervals, effective_now)
 
     from ..vision.service import status as vision_status
     readiness = vision_status()
     capabilities = Capabilities(head=readiness.head.ready, gaze=readiness.gaze.ready)
 
     def to_utc(dt: datetime | None) -> datetime | None:
-        if dt is not None and dt.tzinfo is None:
-            return dt.replace(tzinfo=timezone.utc)
-        return dt
+        return ensure_utc(dt) if dt is not None else None
 
     support = SupportState(
         enabled=bool(support_record.enabled) if support_record else True,
@@ -100,9 +120,20 @@ def build_snapshot(
         active_ms=active_ms,
         paused_ms=paused_ms,
         break_ms=break_ms,
+        created_at=ensure_utc(session.created_at),
+        started_at=to_utc(session.started_at),
+        ended_at=to_utc(session.ended_at),
         server_time=now,
         support=support,
     )
+
+
+def _fill_snapshot_timestamps(data: dict, session: StudySessionModel) -> dict:
+    """Backfill created_at/started_at/ended_at for legacy cached command snapshots."""
+    data.setdefault("created_at", ensure_utc(session.created_at).isoformat())
+    data.setdefault("started_at", ensure_utc(session.started_at).isoformat() if session.started_at else None)
+    data.setdefault("ended_at", ensure_utc(session.ended_at).isoformat() if session.ended_at else None)
+    return data
 
 
 # -- CRUD ---------------------------------------------------------------------
@@ -110,6 +141,7 @@ def build_snapshot(
 def create(body: CreateSession, user: UserModel, db: Session) -> SessionSnapshot:
     """Create a new study session, ensuring at most one active session per user."""
     repo = Repository(db)
+    repo.begin_write()
 
     if body.evaluation_id:
         from ..evaluation.service import validate_link
@@ -130,53 +162,360 @@ def create(body: CreateSession, user: UserModel, db: Session) -> SessionSnapshot
     now = datetime.now(timezone.utc)
     session_id = str(uuid4())
 
-    study_session = repo.create_study_session(
-        session_id=session_id,
-        owner_id=user.id,
-        goal=body.goal,
-        planned_duration_ms=body.planned_duration_ms,
-        activity_mode=body.activity_mode,
-        condition=body.condition,
-        document_id=str(body.document_id) if body.document_id else None,
-        evaluation_id=str(body.evaluation_id) if body.evaluation_id else None,
-    )
+    try:
+        study_session = repo.create_study_session(
+            session_id=session_id,
+            owner_id=user.id,
+            goal=body.goal,
+            planned_duration_ms=body.planned_duration_ms,
+            activity_mode=body.activity_mode,
+            condition=body.condition,
+            document_id=str(body.document_id) if body.document_id else None,
+            evaluation_id=str(body.evaluation_id) if body.evaluation_id else None,
+        )
 
-    # Also create the junction link when creating with a document
-    if body.document_id:
-        repo.link_document(session_id, str(body.document_id), now)
+        # Also create the junction link when creating with a document
+        if body.document_id:
+            repo.link_document(session_id, str(body.document_id), now)
 
-    # A/B controls contextual adaptation only; both conditions can receive
-    # the same baseline support prompts.
-    support_enabled = 1
-    support_record = repo.get_or_create_support_state(session_id, enabled=support_enabled)
+        # A/B controls contextual adaptation only; both conditions can receive
+        # the same baseline support prompts.
+        support_enabled = 1
+        support_record = repo.get_or_create_support_state(session_id, enabled=support_enabled)
 
-    db.commit()
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise ConflictError(
+            code="ACTIVE_SESSION_EXISTS",
+            message="Nguoi dung dang co mot phien hoc chua ket thuc.",
+        ) from None
     db.refresh(study_session)
 
     return build_snapshot(study_session, [], support_record, now)
 
 
+def _history_fingerprint(payload: dict) -> str:
+    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _sort_value(snap: SessionSnapshot, sort_by: SessionSortBy):
+    """Extract comparable (is_null, value, id) key components for deterministic sorting."""
+    if sort_by in ("created_at", "started_at", "ended_at"):
+        dt = getattr(snap, sort_by)
+        return (dt is None, ensure_utc(dt).isoformat() if dt is not None else "", str(snap.id))
+    if sort_by in ("planned_duration_ms", "active_ms"):
+        return (False, int(getattr(snap, sort_by)), str(snap.id))
+    if sort_by == "goal":
+        return (False, snap.goal.lower(), str(snap.id))
+    return (False, snap.status, str(snap.id))
+
+
+def _is_after_cursor(
+    snap: SessionSnapshot,
+    after_key: list,
+    sort_by: SessionSortBy,
+    sort_order: SortOrder,
+) -> bool:
+    """Return True if `snap` strictly follows `after_key = [is_null, val, id]` in sort order."""
+    is_null, val, sid = _sort_value(snap, sort_by)
+    c_null, c_val, c_id = after_key[0], after_key[1], after_key[2]
+    if is_null != c_null:
+        # Nulls are always placed at the end regardless of asc/desc
+        return is_null and not c_null
+    if is_null and c_null:
+        return sid > c_id if sort_order == "asc" else sid < c_id
+    if val != c_val:
+        return val > c_val if sort_order == "asc" else val < c_val
+    return sid > c_id if sort_order == "asc" else sid < c_id
+
+
+def _sort_snapshots(
+    snapshots: list[SessionSnapshot],
+    sort_by: SessionSortBy,
+    sort_order: SortOrder,
+) -> list[SessionSnapshot]:
+    """Sort snapshots deterministically with NULLs last and `id` tie-breaker."""
+    non_null = [s for s in snapshots if not _sort_value(s, sort_by)[0]]
+    nulls = [s for s in snapshots if _sort_value(s, sort_by)[0]]
+    reverse = sort_order == "desc"
+    non_null.sort(key=lambda s: (_sort_value(s, sort_by)[1], str(s.id)), reverse=reverse)
+    nulls.sort(key=lambda s: str(s.id), reverse=reverse)
+    return non_null + nulls
+
+
 def list_sessions(
-    cursor: str | None,
-    limit: int,
-    status: Status | None,
+    cursor: str | None = None,
+    limit: int = 20,
+    status: list[Status] | Status | None = None,
+    *,
+    q: str | None = None,
+    goal: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    date_field: DateField = "created_at",
+    tz: str | None = None,
+    sort_by: SessionSortBy = "created_at",
+    sort_order: SortOrder = "desc",
+    default_timezone: str = "Asia/Ho_Chi_Minh",
     user: UserModel,
     db: Session,
 ) -> Page[SessionSnapshot]:
-    """List sessions owned by current user with cursor pagination."""
+    """List sessions owned by current user with search, filters, sorting, and stable cursor pagination."""
+    if not 1 <= limit <= 100:
+        raise AppError("INVALID_FILTER", "Giới hạn trang phải từ 1 đến 100.", 422)
+
+    if isinstance(status, str):
+        statuses = [status]
+    elif status:
+        statuses = sorted(set(status))
+    else:
+        statuses = None
+
+    tz_label, tz_info = resolve_timezone(tz, default=default_timezone)
+    from_utc = parse_filter_bound(date_from, tz_info, is_upper=False)[0] if date_from else None
+    to_utc, to_exclusive = (
+        parse_filter_bound(date_to, tz_info, is_upper=True) if date_to else (None, False)
+    )
+    if from_utc is not None and to_utc is not None:
+        if (to_exclusive and from_utc >= to_utc) or (not to_exclusive and from_utc > to_utc):
+            raise AppError("INVALID_FILTER", "Khoảng ngày lọc không hợp lệ (từ ngày lớn hơn đến ngày).", 422)
+
+    fingerprint = _history_fingerprint({
+        "statuses": statuses,
+        "q": q.strip() if q else None,
+        "goal": goal.strip() if goal else None,
+        "date_from": date_from.strip() if date_from else None,
+        "date_to": date_to.strip() if date_to else None,
+        "date_field": date_field,
+        "tz": tz_label,
+        "sort_by": sort_by,
+        "sort_order": sort_order,
+    })
+
+    queried_at = datetime.now(timezone.utc)
+    as_of = queried_at
+    after_key: list | None = None
+
+    if cursor:
+        try:
+            payload = json.loads(base64.urlsafe_b64decode(cursor.encode("ascii")).decode("utf-8"))
+            if set(payload) != {"filter", "as_of", "after"}:
+                raise ValueError()
+            if payload["filter"] != fingerprint:
+                raise ValueError()
+            as_of = datetime.fromisoformat(payload["as_of"])
+            if as_of.tzinfo is None or as_of > queried_at:
+                raise ValueError()
+            after = payload["after"]
+            if not isinstance(after, list) or len(after) != 3 or not isinstance(after[0], bool):
+                raise ValueError()
+            UUID(str(after[2]))
+            after_key = after
+        except (ValueError, TypeError, KeyError, UnicodeError):
+            raise AppError(
+                code="INVALID_CURSOR",
+                message="Mã phân trang không hợp lệ hoặc bộ lọc đã thay đổi.",
+                status_code=422,
+            ) from None
+
     repo = Repository(db)
-    now = datetime.now(timezone.utc)
-    sessions, next_cursor = repo.list_sessions_for_user(
-        user_id=user.id, cursor=cursor, limit=limit, status=status
+    sessions = repo.list_sessions_filtered(
+        user_id=user.id,
+        statuses=statuses,
+        q=q,
+        goal=goal,
+        date_field=date_field,
+        from_utc=from_utc,
+        to_utc=to_utc,
+        to_exclusive=to_exclusive,
+        as_of=as_of,
     )
 
-    snapshots: list[SessionSnapshot] = []
-    for s in sessions:
-        intervals = repo.get_intervals(s.id)
-        support = repo.get_support_state(s.id)
-        snapshots.append(build_snapshot(s, intervals, support, now))
+    sids = [s.id for s in sessions]
+    intervals_map = repo.get_intervals_for_sessions(sids)
+    support_map = repo.get_support_states_for_sessions(sids)
 
-    return Page[SessionSnapshot](items=snapshots, next_cursor=next_cursor)
+    snapshots = [
+        build_snapshot(s, intervals_map.get(s.id, []), support_map.get(s.id), as_of)
+        for s in sessions
+    ]
+    ordered = _sort_snapshots(snapshots, sort_by, sort_order)
+
+    if after_key is not None:
+        ordered = [s for s in ordered if _is_after_cursor(s, after_key, sort_by, sort_order)]
+
+    page_items = ordered[:limit]
+    next_cursor: str | None = None
+    if len(ordered) > limit and page_items:
+        last = page_items[-1]
+        is_null, val, sid_str = _sort_value(last, sort_by)
+        token_payload = {
+            "filter": fingerprint,
+            "as_of": as_of.isoformat(),
+            "after": [is_null, val, sid_str],
+        }
+        next_cursor = base64.urlsafe_b64encode(
+            json.dumps(token_payload, separators=(",", ":")).encode("utf-8")
+        ).decode("ascii")
+
+    return Page[SessionSnapshot](items=page_items, next_cursor=next_cursor)
+
+
+def dashboard(
+    *,
+    tz: str | None = None,
+    days: int = 7,
+    recent_limit: int = 5,
+    as_of: datetime | None = None,
+    default_timezone: str = "Asia/Ho_Chi_Minh",
+    user: UserModel,
+    db: Session,
+) -> DashboardResponse:
+    """Compute user study dashboard strictly from persisted session and interval records."""
+    now = datetime.now(timezone.utc)
+    cutoff = ensure_utc(as_of) if as_of is not None else now
+    if cutoff > now:
+        raise AppError("INVALID_AS_OF", "Mốc thống kê không được ở tương lai.", 422)
+
+    tz_label, tz_info = resolve_timezone(tz, default=default_timezone)
+    local_today = local_date_for(cutoff, tz_info)
+    week_start_date, week_end_date, _, _ = week_bounds_utc(local_today, tz_info)
+
+    repo = Repository(db)
+    sessions = repo.list_sessions_filtered(user_id=user.id, as_of=cutoff)
+    sids = [s.id for s in sessions]
+    intervals_map = repo.get_intervals_for_sessions(sids)
+    support_map = repo.get_support_states_for_sessions(sids)
+
+    all_statuses = ("ready", "running", "paused", "break", "completed", "cancelled")
+    counts_by_status: dict[str, int] = {st: 0 for st in all_statuses}
+
+    # Per-local-day accumulators keyed by `date`
+    day_ms: dict = {}
+    day_sessions: dict = {}
+    day_completed: dict = {}
+    total_active_ms = 0
+
+    def _bucket(d):
+        if d not in day_ms:
+            day_ms[d] = {"active": 0, "paused": 0, "break": 0}
+            day_sessions[d] = set()
+            day_completed[d] = set()
+
+    for s in sessions:
+        counts_by_status[s.status] = counts_by_status.get(s.status, 0) + 1
+        cap = (
+            min(cutoff, ensure_utc(s.ended_at))
+            if s.status in TERMINAL_STATUSES and s.ended_at is not None
+            else cutoff
+        )
+        ivs = intervals_map.get(s.id, [])
+        had_interval = False
+        for iv in ivs:
+            iv_start = ensure_utc(iv.started_at)
+            iv_end = ensure_utc(iv.ended_at) if iv.ended_at is not None else cap
+            iv_end = min(iv_end, cap)
+            if iv_end <= iv_start or iv.kind not in ("active", "paused", "break"):
+                continue
+            had_interval = True
+            if iv.kind == "active":
+                total_active_ms += max(0, int((iv_end - iv_start).total_seconds() * 1000))
+
+            # Split across local calendar day boundaries in tz_info
+            cur_day = local_date_for(iv_start, tz_info)
+            end_day = local_date_for(iv_end - timedelta(microseconds=1), tz_info)
+            while cur_day <= end_day:
+                d_start_utc, d_end_utc = day_bounds_utc(cur_day, tz_info)
+                seg_start = max(iv_start, d_start_utc)
+                seg_end = min(iv_end, d_end_utc)
+                if seg_end > seg_start:
+                    _bucket(cur_day)
+                    seg_ms = max(0, int((seg_end - seg_start).total_seconds() * 1000))
+                    day_ms[cur_day][iv.kind] += seg_ms
+                    day_sessions[cur_day].add(s.id)
+                cur_day += timedelta(days=1)
+
+        if not had_interval:
+            created_day = local_date_for(ensure_utc(s.created_at), tz_info)
+            _bucket(created_day)
+            day_sessions[created_day].add(s.id)
+
+        if s.status == "completed" and s.ended_at is not None:
+            comp_day = local_date_for(ensure_utc(s.ended_at), tz_info)
+            _bucket(comp_day)
+            day_completed[comp_day].add(s.id)
+
+    def _period_summary(target_days: list) -> PeriodSummary:
+        a = sum(day_ms[d]["active"] for d in target_days if d in day_ms)
+        p = sum(day_ms[d]["paused"] for d in target_days if d in day_ms)
+        b = sum(day_ms[d]["break"] for d in target_days if d in day_ms)
+        s_ids: set[str] = set()
+        c_ids: set[str] = set()
+        for d in target_days:
+            if d in day_sessions:
+                s_ids.update(day_sessions[d])
+            if d in day_completed:
+                c_ids.update(day_completed[d])
+        return PeriodSummary(
+            active_ms=a,
+            paused_ms=p,
+            break_ms=b,
+            session_count=len(s_ids),
+            completed_count=len(c_ids),
+        )
+
+    today_summary = _period_summary([local_today])
+    week_days = [
+        week_start_date + timedelta(days=i)
+        for i in range((local_today - week_start_date).days + 1)
+    ]
+    week_summary = _period_summary(week_days)
+    rolling_7d_days = [local_today - timedelta(days=i) for i in range(6, -1, -1)]
+    rolling_7d_active_ms = sum(day_ms[d]["active"] for d in rolling_7d_days if d in day_ms)
+
+    chart_days = [local_today - timedelta(days=i) for i in range(days - 1, -1, -1)]
+    daily_stats = [
+        DailyStudyStat(
+            date=d.isoformat(),
+            active_ms=day_ms[d]["active"] if d in day_ms else 0,
+            paused_ms=day_ms[d]["paused"] if d in day_ms else 0,
+            break_ms=day_ms[d]["break"] if d in day_ms else 0,
+            session_count=len(day_sessions[d]) if d in day_sessions else 0,
+            completed_count=len(day_completed[d]) if d in day_completed else 0,
+        )
+        for d in chart_days
+    ]
+
+    snapshots = [
+        build_snapshot(s, intervals_map.get(s.id, []), support_map.get(s.id), cutoff)
+        for s in sessions
+    ]
+    recent_sessions = snapshots[:recent_limit]
+    resumable_sessions = [
+        snap for snap in snapshots if snap.status in ("ready", "running", "paused", "break")
+    ]
+
+    return DashboardResponse(
+        timezone=tz_label,
+        as_of=cutoff,
+        local_date=local_today.isoformat(),
+        week_start=week_start_date.isoformat(),
+        week_end=week_end_date.isoformat(),
+        today_active_ms=today_summary.active_ms,
+        week_active_ms=week_summary.active_ms,
+        rolling_7d_active_ms=rolling_7d_active_ms,
+        today=today_summary,
+        this_week=week_summary,
+        daily_stats=daily_stats,
+        total_sessions=len(sessions),
+        counts_by_status=counts_by_status,
+        total_active_ms=total_active_ms,
+        recent_sessions=recent_sessions,
+        resumable_session=resumable_sessions[0] if resumable_sessions else None,
+        resumable_sessions=resumable_sessions,
+    )
 
 
 def snapshot(sid: UUID, user: UserModel, db: Session) -> SessionSnapshot:
@@ -201,6 +540,7 @@ def execute_lifecycle_command(
 ) -> SessionSnapshot:
     """Execute lifecycle transition command with deduplication and state version check."""
     repo = Repository(db)
+    repo.begin_write()
     session = _require_session(repo, sid, user)
 
     # 1. Command deduplication check
@@ -210,7 +550,7 @@ def execute_lifecycle_command(
 
     if existing_cmd:
         if existing_cmd.payload_hash == payload_hash:
-            data = json.loads(existing_cmd.result_json)
+            data = _fill_snapshot_timestamps(json.loads(existing_cmd.result_json), session)
             return SessionSnapshot.model_validate(data)
         raise ConflictError(
             code="COMMAND_PAYLOAD_MISMATCH",
@@ -262,6 +602,9 @@ def execute_lifecycle_command(
     )
 
     db.commit()
+    if action in ("pause", "break", "finish", "cancel"):
+        from ..calibration import service as calibration_service
+        calibration_service.invalidate_stream(sid)
     return result_snapshot
 
 
@@ -294,6 +637,7 @@ def attach_document(
 ) -> SessionSnapshot:
     """Set or clear the active document_id on a session. Also creates the junction link."""
     repo = Repository(db)
+    repo.begin_write()
     session = _require_session(repo, sid, user)
     _require_mutable(session)
 
@@ -303,7 +647,7 @@ def attach_document(
 
     if existing_cmd:
         if existing_cmd.payload_hash == payload_hash:
-            data = json.loads(existing_cmd.result_json)
+            data = _fill_snapshot_timestamps(json.loads(existing_cmd.result_json), session)
             return SessionSnapshot.model_validate(data)
         raise ConflictError(
             code="COMMAND_PAYLOAD_MISMATCH",
@@ -364,6 +708,7 @@ def list_session_documents(sid: UUID, user: UserModel, db: Session) -> SessionDo
 def add_session_document(sid: UUID, did: UUID, user: UserModel, db: Session) -> SessionDocumentList:
     """Link a PDF to a session. No-op if already linked. Session must be mutable."""
     repo = Repository(db)
+    repo.begin_write()
     session = _require_session(repo, sid, user)
     _require_mutable(session)
 
@@ -376,8 +721,7 @@ def add_session_document(sid: UUID, did: UUID, user: UserModel, db: Session) -> 
         session.state_version += 1
         db.commit()
     else:
-        # Already linked -- idempotent
-        pass
+        db.rollback()
 
     return list_session_documents(sid, user, db)
 
@@ -385,6 +729,7 @@ def add_session_document(sid: UUID, did: UUID, user: UserModel, db: Session) -> 
 def remove_session_document(sid: UUID, did: UUID, user: UserModel, db: Session) -> SessionDocumentList:
     """Unlink a PDF from a session. If it was the active doc, clear document_id."""
     repo = Repository(db)
+    repo.begin_write()
     session = _require_session(repo, sid, user)
     _require_mutable(session)
 
@@ -396,6 +741,8 @@ def remove_session_document(sid: UUID, did: UUID, user: UserModel, db: Session) 
             session.document_id = None
         session.state_version += 1
         db.commit()
+    else:
+        db.rollback()
 
     return list_session_documents(sid, user, db)
 
@@ -403,9 +750,11 @@ def remove_session_document(sid: UUID, did: UUID, user: UserModel, db: Session) 
 def select_active_document(sid: UUID, did: UUID, user: UserModel, db: Session) -> SessionDocumentList:
     """Set the actively-read PDF for a session. The PDF must be linked already."""
     repo = Repository(db)
+    repo.begin_write()
     session = _require_session(repo, sid, user)
     _require_mutable(session)
 
+    documents_service.get_owned_document(db, user.id, did)
     did_str = str(did)
     if not repo.get_session_document_link(session.id, did_str):
         raise NotFoundError(message="Tai lieu chua duoc lien ket voi phien hoc nay.")
@@ -414,6 +763,8 @@ def select_active_document(sid: UUID, did: UUID, user: UserModel, db: Session) -
         session.document_id = did_str
         session.state_version += 1
         db.commit()
+    else:
+        db.rollback()
 
     return list_session_documents(sid, user, db)
 
@@ -456,9 +807,8 @@ def detach_document(db: Session, user_id: str | UUID, document_id: str | UUID) -
 
 def delete_session(sid: UUID, user: UserModel, db: Session) -> None:
     """Delete a single session (cascade), preserving documents."""
-    from ..evaluation.repository import begin_write
-    begin_write(db)
     repo = Repository(db)
+    repo.begin_write()
     session = _require_session(repo, sid, user)
 
     if session.evaluation_id and session.status == "completed":
@@ -468,16 +818,29 @@ def delete_session(sid: UUID, user: UserModel, db: Session) -> None:
             db.delete(final)
     repo.delete_session(session)
     db.commit()
+    from ..calibration import service as calibration_service
+    calibration_service.invalidate_stream(sid)
 
 
 def delete_study_data(user: UserModel, db: Session) -> None:
     """Delete all study sessions and evaluation data for user, keeping account and documents."""
-    from sqlalchemy import text
     repo = Repository(db)
+    repo.begin_write()
+    session_ids = list(
+        db.scalars(select(StudySessionModel.id).where(StudySessionModel.owner_id == user.id)).all()
+    )
     repo.delete_all_study_data_for_user(user.id)
 
-    db.execute(text("DELETE FROM evaluations WHERE owner_id = :owner_id"), {"owner_id": user.id})
+    has_eval = db.execute(
+        text("SELECT 1 FROM sqlite_master WHERE type='table' AND name='evaluations'")
+    ).scalar()
+    if has_eval:
+        db.execute(text("DELETE FROM evaluations WHERE owner_id = :owner_id"), {"owner_id": user.id})
     db.commit()
+    from ..calibration import service as calibration_service
+    for raw_sid in session_ids:
+        calibration_service.invalidate_stream(UUID(raw_sid))
+
 
 
 # -- Reading position --------------------------------------------------------

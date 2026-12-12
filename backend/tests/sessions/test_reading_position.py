@@ -212,7 +212,7 @@ def test_migration_preserves_existing_data_and_cascades(tmp_path, monkeypatch):
     monkeypatch.setenv("FOCUSSTUDY_DOCS", str(tmp_path / "docs"))
     monkeypatch.setenv("FOCUSSTUDY_MODELS", str(tmp_path / "models"))
     config = Config(str(Path(__file__).resolve().parents[2] / "alembic.ini"))
-    assert ScriptDirectory.from_config(config).get_heads() == ["20261210_01"]
+    assert ScriptDirectory.from_config(config).get_heads() == ["20261212_01"]
     command.upgrade(config, "20261206_01")
     engine = open_engine(db_path)
     uid, sid, did = [str(uuid4()) for _ in range(3)]

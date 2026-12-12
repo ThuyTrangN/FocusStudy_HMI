@@ -99,7 +99,11 @@ def load(sid, user_id, db, sources=None, now=None, expected_state_version=None):
         helpful = sum(p.helpful for p in rated)
         rating_stats = {"rated": len(rated), "helpful": helpful, "helpful_ratio": ratio(helpful, len(rated))}
         response_rate = ratio(prompt_stats["answered"], prompt_stats["shown"])
-    result = Report(session_id=sid, goal=session.goal, status=session.status, as_of=cutoff,
+    result = Report(session_id=sid, goal=session.goal, status=session.status,
+        created_at=utc(session.created_at),
+        started_at=utc(session.started_at) if session.started_at else None,
+        ended_at=utc(session.ended_at) if session.ended_at else None,
+        as_of=cutoff,
         state_version=session.state_version, documents_queried_at=queried_at,
         linked_documents=[dict(document_id=did, filename=name, linked_at=utc(linked_at))
                           for did, name, linked_at in repo.documents(sid, user_id)],
