@@ -7,7 +7,19 @@ import DocumentsPanel from "./DocumentsPanel";
 import EvaluationPanel from "./EvaluationPanel";
 import ReportsPanel from "./ReportsPanel";
 import AdminEvaluationPanel from "./AdminEvaluationPanel";
+import AppShell from "./AppShell";
+import DashboardPanel from "./DashboardPanel";
+import SessionsPanel from "./SessionsPanel";
+import BrandPreview from "./BrandPreview";
 import "./style.css";
+import "./v4.css";
+import "./study-v4.css";
+import "./documents-v4.css";
+import "./camera-v4.css";
+import "./reports-v5.css";
+import "./evaluation-v6.css";
+import { clearEvaluationDrafts } from "./evaluationDrafts";
+import { clearSetupRecovery } from "./setupRecovery";
 function remembered() {
   try {
     return sessionStorage.getItem("focusstudy:session") || "";
@@ -25,21 +37,22 @@ function App() {
   const [user, setUser] = useState(null),
     [auth, setAuth] = useState("checking"),
     [message, setMessage] = useState(""),
-    [tab, setTab] = useState("study"),
+    [tab, setTab] = useState("dashboard"),
     [sid, setSid] = useState(""),
     [reportId, setReportId] = useState(""),
     [target, setTarget] = useState(null),
     [revision, setRevision] = useState(0),
-    [busy, setBusy] = useState(false);
+    [busy, setBusy] = useState(false), [cameraSession, setCameraSession] = useState("");
   const identity = useRef(null),
-    heading = useRef(null);
+    heading = useRef(null), reportOrigin = useRef("dashboard"), evaluationSelection = useRef("");
   const clear = useCallback(() => {
     identity.current?.abort();
     setUser(null);
+    setCameraSession(""); clearSetupRecovery(); clearEvaluationDrafts(); evaluationSelection.current = "";
     setSid("");
     setReportId("");
     setTarget(null);
-    setTab("study");
+    setTab("dashboard");
     remember("");
     setAuth("anonymous");
   }, []);
@@ -74,7 +87,7 @@ function App() {
           );
         }
       }
-      if (!c.signal.aborted) setAuth("authenticated");
+      if (!c.signal.aborted) { setTab("dashboard"); setAuth("authenticated"); }
     } catch (e) {
       if (c.signal.aborted) return;
       if (e.status === 401) clear();
@@ -112,102 +125,26 @@ function App() {
       setBusy(false);
     }
   }
-  function openSession(id) {
+  function openSession(id, options = {}) {
+    setCameraSession(options.cameraRequested ? id : "");
     setSid(id);
     remember(id);
     setTab("study");
   }
-  return (
-    <div className="app-shell">
-      <header className="app-header">
-        <a className="brand" href="#main">
-          FocusStudy<span>Học theo nhịp của bạn</span>
-        </a>
-        {user && (
-          <div className="identity">
-            <span>
-              {user.name} ·{" "}
-              {user.role === "admin" ? "Quản trị viên" : "Thành viên"}
-            </span>
-            <button disabled={busy} onClick={logout}>
-              Đăng xuất
-            </button>
-          </div>
-        )}
-      </header>
-      {auth === "authenticated" && (
-        <nav aria-label="Chức năng">
-          {[
-            ["study", "Không gian học"],
-            ["documents", "Thư viện PDF"],
-            ["evaluation", "Buổi đánh giá"],
-            ["reports", "Báo cáo"],
-            ...(user.role === "admin" ? [["admin", "Quản trị buổi thử"]] : []),
-          ].map(([key, label]) => (
-            <button
-              key={key}
-              aria-current={tab === key ? "page" : undefined}
-              onClick={() => setTab(key)}
-            >
-              {label}
-            </button>
-          ))}
-        </nav>
-      )}
-      <main id="main" tabIndex="-1" ref={heading}>
-        <p role="status">{message}</p>
-        {auth === "checking" ? (
-          <p role="status">Đang khôi phục đăng nhập…</p>
-        ) : auth === "error" ? (
-          <button onClick={loadIdentity}>Thử lại kết nối</button>
-        ) : auth === "anonymous" ? (
-          <AuthMenu onLogin={loadIdentity} />
-        ) : (
-          <React.Fragment key={user.id}>
-            {tab === "study" && (
-              <StudyPanel
-                key={sid || "list"}
-                sessionId={sid}
-                onOpen={openSession}
-                onChanged={() => setRevision((n) => n + 1)}
-                onReport={(id) => {
-                  setReportId(id);
-                  setTab("reports");
-                }}
-                onEvaluation={(t) => {
-                  setTarget(t);
-                  setTab("evaluation");
-                }}
-              />
-            )}
-            {tab === "admin" && user.role === "admin" && <AdminEvaluationPanel onAccessLost={async (status) => {
-              setTab("study");
-              if (status === 403) {
-                await loadIdentity();
-                setMessage("Quyền quản trị không còn khả dụng. Dữ liệu quản trị đã được xóa khỏi giao diện.");
-              }
-            }} />}
-            {tab === "documents" && <DocumentsPanel />}
-            {tab === "evaluation" && (
-              <EvaluationPanel
-                key={revision + ":" + (target?.sessionId || "")}
-                target={target}
-                onOpenSession={openSession}
-              />
-            )}
-            {tab === "reports" && (
-              <ReportsPanel
-                key={revision + ":" + reportId}
-                initialSessionId={reportId}
-              />
-            )}
-          </React.Fragment>
-        )}
-      </main>
-      <footer>
-        FocusStudy · Một không gian cho tài liệu và hành trình học của bạn.
-      </footer>
-    </div>
-  );
+  function openReport(id) { reportOrigin.current = tab; setReportId(id); setTab("reports"); }
+  function navigate(key) { if (key === "reports") setReportId(""); if (key === "evaluation") setTarget({evaluationId:evaluationSelection.current||undefined}); setTab(key); }
+  const content = <main id="main" tabIndex="-1" ref={heading} className={auth === "authenticated" ? "fs-main" : "auth-main"}>
+    <p role="status" className="app-notice">{message}</p>
+    {auth === "checking" ? <div className="auth-loading" role="status">Đang khôi phục đăng nhập…</div> : auth === "error" ? <div className="auth-loading"><button onClick={loadIdentity}>Thử lại kết nối</button></div> : auth === "anonymous" ? <AuthMenu onLogin={loadIdentity}/> : <React.Fragment key={user.id}>
+      {tab === "dashboard" && <DashboardPanel onOpen={openSession} onReport={openReport} onSessions={() => setTab("sessions")} onDocuments={() => setTab("documents")}/>}
+      {tab === "sessions" && <SessionsPanel onOpen={openSession} onReport={openReport} onCreate={() => { setSid(""); setTab("study"); }}/>}
+      {tab === "study" && <StudyPanel key={sid || "list"} userId={user.id} cameraRequested={cameraSession === sid && Boolean(sid)} onSessions={() => setTab("sessions")} sessionId={sid} onOpen={openSession} onChanged={() => setRevision(n => n + 1)} onReport={openReport} onEvaluation={t => { setTarget(t); setTab("evaluation"); }}/>}
+      {tab === "documents" && <DocumentsPanel/>}
+      {tab === "evaluation" && <EvaluationPanel key={revision + ":" + (target?.sessionId || "")} userId={user.id} target={target||{evaluationId:evaluationSelection.current||undefined}} onSelection={id => { evaluationSelection.current=id; }} onOpenSession={(id,options={}) => { if(options.evaluationId){evaluationSelection.current=options.evaluationId;setTarget({evaluationId:options.evaluationId});}openSession(id,options); }} onReport={(id,eid) => { evaluationSelection.current=eid;setTarget({evaluationId:eid});openReport(id); }}/>}
+      {tab === "reports" && <ReportsPanel key={revision + ":" + reportId} initialSessionId={reportId} onBack={() => setTab(reportOrigin.current === "reports" ? "sessions" : reportOrigin.current)} onDeleted={id => { if (sid === id) { setSid(""); remember(""); setCameraSession(""); } }}/>}
+      {tab === "admin" && user.role === "admin" && <AdminEvaluationPanel onAccessLost={async status => { setTab("dashboard"); if (status === 403) { await loadIdentity(); setMessage("Quyền quản trị không còn khả dụng. Dữ liệu quản trị đã được xóa khỏi giao diện."); } }}/>}
+    </React.Fragment>}
+  </main>;
+  return auth === "authenticated" ? <AppShell user={user} tab={tab} setup={tab === "study" && !sid} onNavigate={navigate} onLogout={logout} busy={busy}>{content}</AppShell> : content;
 }
-createRoot(document.getElementById("root")).render(<App />);
+createRoot(document.getElementById("root")).render(location.pathname === "/__brand" ? <BrandPreview/> : <App/>);
