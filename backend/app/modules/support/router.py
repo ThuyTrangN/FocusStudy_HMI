@@ -1,4 +1,5 @@
 """Authenticated Support API; all mutations share the request DB transaction."""
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -15,9 +16,27 @@ from ..sessions.models import StudySessionModel
 from ..sessions.schemas import SessionSnapshot, SupportState
 from .models import PromptRow
 from .schemas import Toggle, Prompt, Shown, Feedback, FeedbackResult, Rating
-from .service import SupportService
+from .service import PromptExpired, SupportService
+from .repository import Repository
+from .report_sources import get_support_sources
+from ..reports.sources import get_sources
 
-router = APIRouter(tags=["support"], responses=STUB_RESPONSES)
+
+@asynccontextmanager
+async def _report_provider(app):
+    """Use the Reports extension point, preserving any provider supplied by the host."""
+    overrides = app.dependency_overrides
+    registered = get_sources not in overrides
+    if registered:
+        overrides[get_sources] = get_support_sources
+    try:
+        yield
+    finally:
+        if registered and overrides.get(get_sources) is get_support_sources:
+            overrides.pop(get_sources)
+
+
+router = APIRouter(tags=["support"], responses=STUB_RESPONSES, lifespan=_report_provider)
 
 
 def _owned(sid: UUID, user: UserModel, db: Session) -> StudySessionModel:
@@ -48,9 +67,15 @@ def _prompt(row: PromptRow) -> Prompt:
 @router.put("/sessions/{sid}/support", status_code=200)
 def toggle(sid: UUID, body: Toggle, user: UserModel = Depends(require_identity),
            db: Session = Depends(get_db)) -> SessionSnapshot:
-    session = _owned(sid, user, db)
-    _require_mutable(session)
-    SupportService(db).toggle(sid, body.enabled)
+    repo = Repository(db)
+    repo.lock()
+    study = _owned(sid, user, db)
+    if repo.reserve(sid, body.event_id, action="toggle", enabled=body.enabled,
+                    version=body.expected_state_version):
+        _require_mutable(study)
+        if study.state_version != body.expected_state_version:
+            raise ConflictError("Trạng thái phiên đã thay đổi.", code="STATE_VERSION_MISMATCH")
+        SupportService(db).toggle(sid, body.enabled)
     db.commit()
     return sessions_service.snapshot(sid, user, db)
 
@@ -77,9 +102,12 @@ def prompts(sid: UUID, cursor: str | None = None,
 def shown(sid: UUID, pid: UUID, body: Shown,
           user: UserModel = Depends(require_identity),
           db: Session = Depends(get_db)) -> Prompt:
+    repo = Repository(db)
+    repo.lock()
     session = _owned(sid, user, db)
     _require_mutable(session)
     try:
+        repo.reserve(sid, body.event_id, action="shown", pid=str(pid))
         row = SupportService(db).acknowledge_shown(sid, pid, body.client_at)
     except LookupError as exc:
         raise NotFoundError("Không tìm thấy thông báo.") from exc
@@ -91,6 +119,7 @@ def shown(sid: UUID, pid: UUID, body: Shown,
 def feedback(sid: UUID, pid: UUID, body: Feedback,
              user: UserModel = Depends(require_identity),
              db: Session = Depends(get_db)) -> FeedbackResult:
+    Repository(db).lock()
     session = _owned(sid, user, db)
     _require_mutable(session)
     try:
@@ -99,7 +128,7 @@ def feedback(sid: UUID, pid: UUID, body: Feedback,
     except LookupError as exc:
         raise NotFoundError("Không tìm thấy thông báo.") from exc
     except ValueError as exc:
-        if "expired" in str(exc):
+        if isinstance(exc, PromptExpired):
             db.commit()
         raise ConflictError(str(exc), code="PROMPT_NOT_ACTIONABLE") from exc
 
@@ -111,7 +140,7 @@ def feedback(sid: UUID, pid: UUID, body: Feedback,
     else:
         snapshot = sessions_service.snapshot(sid, user, db)
     db.commit()
-    return FeedbackResult(choice=body.choice, effects=row.effects_json,
+    return FeedbackResult(choice=row.choice, effects=row.effects_json,
                           snapshot=snapshot, support_state=snapshot.support,
                           duplicate=duplicate)
 

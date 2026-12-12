@@ -56,3 +56,25 @@ def test_prompt_deduplicator_requires_quiet_reset_after_prompt():
     assert not dedup.allow(quiet, 51_000)
     assert not dedup.allow(quiet, 62_000)
     assert dedup.allow(away, 63_000)
+
+
+def test_duplicates_and_gaps_cannot_complete_debounce():
+    detector = GazeDetector(yaw_threshold_deg=20, pitch_threshold_deg=20,
+                            max_age_ms=1000, consecutive_frames=2)
+    baseline = GazeBaseline(0, 0, 1)
+    def feed(t):
+        return detector.update(branch(pitch=-25), baseline, now_ms=t, captured_at_ms=t)
+    assert feed(10).departed is None
+    assert feed(10).reason == "stale"
+    assert feed(1011).departed is None
+    assert feed(2011).looking_down
+
+
+def test_quiet_reset_does_not_end_cooldown_or_repeat_a_continuous_episode():
+    gate = PromptDeduplicator(cooldown_ms=60000, quiet_reset_ms=10000)
+    assert gate.allow(fuse(True, True), 0)
+    assert not gate.allow(fuse(False, False), 1)
+    assert not gate.allow(fuse(False, False), 10001)
+    assert not gate.allow(fuse(True, None), 20000)
+    assert gate.allow(fuse(True, None), 60000)
+    assert not gate.allow(fuse(True, True), 130000)

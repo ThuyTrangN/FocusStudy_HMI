@@ -97,7 +97,7 @@ def test_missing(ctx):
 def test_migration(tmp_path,monkeypatch):
     path=tmp_path/"migration.sqlite3";monkeypatch.setenv("FOCUSSTUDY_DB",str(path))
     config=Config("backend/alembic.ini")
-    assert ScriptDirectory.from_config(config).get_heads()==["20261212_01"]
+    assert ScriptDirectory.from_config(config).get_heads()==["20261212_02"]
     command.upgrade(config,"20261209_01")
     with sqlite3.connect(path) as db:
         old={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
