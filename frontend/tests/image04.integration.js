@@ -1,0 +1,17 @@
+import { test, expect } from "@playwright/test";
+import { login, createSession, command, openSession, api } from "./document-helpers";
+test("real session keeps counting during wizard; pause and auth expiry stop media",async({page})=>{
+  await page.addInitScript(()=>{
+    window.mediaCalls=0;window.stops=0;
+    Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:async()=>{window.mediaCalls++;const canvas=document.createElement('canvas');canvas.width=640;canvas.height=480;canvas.getContext('2d').fillRect(0,0,640,480);window.fixtureCanvas=canvas;const stream=canvas.captureStream(5);for(const t of stream.getTracks()){const stop=t.stop.bind(t);t.stop=()=>{window.stops++;stop();};}return stream;}}});
+    class Socket{static OPEN=1;constructor(){this.readyState=0;setTimeout(()=>{this.readyState=1;this.onopen?.();},10);}send(value){if(JSON.parse(value).type==='frame')queueMicrotask(()=>this.onmessage?.({data:JSON.stringify({type:'frame_dropped'})}));}close(){this.readyState=3;this.onclose?.();}}window.WebSocket=Socket;
+  });
+  await page.route('**/models/status',r=>r.fulfill({json:{head:{ready:true,reason:'ready'},gaze:{ready:true,reason:'ready'}}}));
+  await login(page);let s=await createSession(page);s=await command(page,s,'start');await openSession(page);expect(await page.evaluate(()=>window.mediaCalls)).toBe(0);
+  await page.getByRole('button',{name:'Bật camera',exact:true}).click();await page.getByRole('button',{name:'Cho phép và kiểm tra',exact:true}).click();await expect(page.locator('.camera-connection')).toContainText('Đã kết nối xử lý');await page.getByRole('button',{name:'Hiệu chỉnh camera',exact:true}).click();await page.getByRole('button',{name:'Tôi đã sẵn sàng',exact:true}).click();await page.getByRole('button',{name:'Hiệu chỉnh đầu',exact:true}).click();await expect(page.getByText('0/5 mẫu hợp lệ',{exact:false})).toBeVisible();
+  const before=await api(page,'GET','/sessions/'+s.id);await page.waitForTimeout(1100);const after=await api(page,'GET','/sessions/'+s.id);expect(after.status).toBe('running');expect(after.active_ms).toBeGreaterThan(before.active_ms+800);
+  const paused=await command(page,after,'pause');await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await expect.poll(()=>page.evaluate(()=>window.stops)).toBe(1);await expect(page.getByRole('dialog',{name:'Hiệu chỉnh camera',exact:true})).toHaveCount(0);
+  await command(page,paused,'resume');await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await expect(page.getByRole('button',{name:'Bật camera',exact:true})).toBeEnabled();expect(await page.evaluate(()=>window.mediaCalls)).toBe(1);
+  await page.getByRole('button',{name:'Bật camera',exact:true}).click();await page.getByRole('button',{name:'Cho phép và kiểm tra',exact:true}).click();await expect(page.locator('.camera-connection')).toContainText('Đã kết nối xử lý');
+  await page.unroute('**/models/status');await page.route('**/models/status',r=>r.fulfill({status:401,json:{error:{message:'Phiên đã hết hạn'}}}));await page.getByRole('button',{name:'Hiệu chỉnh camera',exact:true}).click();await page.getByRole('button',{name:'Kiểm tra lại model',exact:true}).click();await expect(page.getByRole('heading',{name:'Đăng nhập vào FocusStudy',exact:true})).toBeVisible();await expect.poll(()=>page.evaluate(()=>window.stops)).toBe(2);await expect(page.getByRole('dialog',{name:'Hiệu chỉnh camera',exact:true})).toHaveCount(0);
+});
