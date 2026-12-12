@@ -296,3 +296,18 @@ def test_old_prompt_cannot_trigger_a_break_after_resume(client):
     stats = client.get(url + "/report").json()["prompt_stats"]
     assert stats["status_cancelled"] == 1 and stats["shown"] == 1 and stats["answered"] == 0
     assert client.get(url + "/prompts").json()["items"][0]["status"] == "cancelled"
+
+
+def test_merged_main_terminal_guards_preserve_support_receipts(client):
+    url = start(client)
+    prompt = issue(url)
+    body = dict(cmd(1), enabled=False)
+    assert client.put(url + "/support", json=body).status_code == 200
+    assert client.put(url + "/support", json=body).status_code == 200
+    assert client.post(url + "/finish", json=cmd(1)).status_code == 200
+    rejected = client.put(url + "/support", json=dict(cmd(2), enabled=True))
+    assert rejected.status_code == 409
+    assert rejected.json()["error"]["code"] == "SESSION_TERMINATED"
+    shown = client.post(prompt + "/shown", json=dict(event_id=str(uuid4()), client_at=now().isoformat()))
+    assert shown.status_code == 409
+    assert shown.json()["error"]["code"] == "SESSION_TERMINATED"

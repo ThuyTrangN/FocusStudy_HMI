@@ -36,6 +36,15 @@ class Repository:
         self.session.flush()
         return user
 
+    def update_user_name(self, user_id: str, name: str) -> UserModel | None:
+        """Update a user's display name and flush."""
+        user = self.get_user_by_id(user_id)
+        if user is None:
+            return None
+        user.name = name
+        self.session.flush()
+        return user
+
     def create_auth_session(
         self,
         user_id: str,

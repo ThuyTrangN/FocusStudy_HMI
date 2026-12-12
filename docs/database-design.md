@@ -195,3 +195,14 @@ Parent 0003_session_docs_admin, migration mới evaluation_003_feedback_history.
 - evaluation_survey_revisions: FK evaluation_id → evaluation_surveys.evaluation_id CASCADE, PK(evaluation_id,revision).
 - Cả hai: revision >=1; payload TEXT, questionnaire_version khớp JSON; editor_id users FK RESTRICT nullable; edited_at nullable; captured_at bắt buộc; original_submitted_at nullable; provenance observed yêu cầu editor/time, legacy_snapshot yêu cầu cả hai null.
 Không rebuild bảng generated columns; không có CHECK khóa version v1 trong schema cũ. SQLite BEGIN IMMEDIATE serialize max(revision)+1 và current upsert; mỗi thay đổi atomic, no-op không tăng revision. History chỉ append qua ứng dụng; không có endpoint sửa/xóa trực tiếp, nhưng cascade theo quyền xóa dữ liệu nghiên cứu hiện có. Snapshot legacy chỉ trước lần ghi đè đầu tiên, không trong migration, không giả lịch sử đã mất. Xem [evaluation-versioning.md](evaluation-versioning.md) cho provenance và test nâng bản sao fixture v1/fresh.
+
+
+## Bổ sung 09/12/2026 — Vị trí đọc PDF theo phiên
+
+Migration 20261209_01 sau 20261206_01 tạo session_document_positions:
+PK(session_id,document_id), page_number INTEGER NOT NULL CHECK>=1,
+zoom INTEGER NOT NULL CHECK25..400, updated_at DATETIME NOT NULL.
+Composite FK(session_id,document_id) tham chiếu session_documents ON DELETE CASCADE.
+Không backfill row hoặc timestamp; GET thiếu dữ liệu dùng mặc định.
+Upper bound trang và owner kiểm tra tại service. Xóa liên kết/phiên/PDF dọn vị trí theo FK.
+Chi tiết: [pdf-reading-position-handoff.md](pdf-reading-position-handoff.md).

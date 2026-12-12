@@ -46,6 +46,14 @@ def _owned(sid: UUID, user: UserModel, db: Session) -> StudySessionModel:
     return row
 
 
+def _require_mutable(session: StudySessionModel) -> None:
+    if session.status in ("completed", "cancelled"):
+        raise ConflictError(
+            "Phiên học đã kết thúc; không thể thao tác hỗ trợ.",
+            code="SESSION_TERMINATED",
+        )
+
+
 def _prompt(row: PromptRow) -> Prompt:
     return Prompt.model_validate({
         "id": row.id, "status": row.status, "reason": row.reason,
@@ -64,7 +72,8 @@ def toggle(sid: UUID, body: Toggle, user: UserModel = Depends(require_identity),
     study = _owned(sid, user, db)
     if repo.reserve(sid, body.event_id, action="toggle", enabled=body.enabled,
                     version=body.expected_state_version):
-        if study.state_version != body.expected_state_version or study.status in ("completed", "cancelled"):
+        _require_mutable(study)
+        if study.state_version != body.expected_state_version:
             raise ConflictError("Trạng thái phiên đã thay đổi.", code="STATE_VERSION_MISMATCH")
         SupportService(db).toggle(sid, body.enabled)
     db.commit()
@@ -95,7 +104,8 @@ def shown(sid: UUID, pid: UUID, body: Shown,
           db: Session = Depends(get_db)) -> Prompt:
     repo = Repository(db)
     repo.lock()
-    _owned(sid, user, db)
+    session = _owned(sid, user, db)
+    _require_mutable(session)
     try:
         repo.reserve(sid, body.event_id, action="shown", pid=str(pid))
         row = SupportService(db).acknowledge_shown(sid, pid, body.client_at)
@@ -111,6 +121,7 @@ def feedback(sid: UUID, pid: UUID, body: Feedback,
              db: Session = Depends(get_db)) -> FeedbackResult:
     Repository(db).lock()
     session = _owned(sid, user, db)
+    _require_mutable(session)
     try:
         row, duplicate = SupportService(db).feedback(
             sid, pid, body.choice, body.event_id, condition=session.condition)

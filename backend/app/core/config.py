@@ -22,6 +22,7 @@ class Settings:
     csrf_header_name: str = "X-CSRF-Token"
     cookie_secure: bool = False
     session_ttl_seconds: int = 7 * 24 * 3600
+    stats_timezone: str = "Asia/Ho_Chi_Minh"
 
     @classmethod
     def load(cls) -> "Settings":
@@ -40,4 +41,5 @@ class Settings:
             csrf_header_name=os.getenv("FOCUSSTUDY_CSRF_HEADER_NAME", "X-CSRF-Token"),
             cookie_secure=os.getenv("FOCUSSTUDY_COOKIE_SECURE", "false").lower() in ("true", "1", "yes"),
             session_ttl_seconds=int(os.getenv("FOCUSSTUDY_SESSION_TTL_SECONDS", str(7 * 24 * 3600))),
+            stats_timezone=os.getenv("FOCUSSTUDY_STATS_TIMEZONE", "Asia/Ho_Chi_Minh"),
         )

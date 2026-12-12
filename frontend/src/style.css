@@ -488,3 +488,21 @@ nav button[aria-current="page"]:hover {
 .calibration-overlay { position: fixed; inset: 0; z-index: 1000; background: #111827; color: white; }
 .calibration-instructions { position: absolute; left: 20%; right: 20%; top: 65%; text-align: center; }
 .calibration-dot { position: absolute; width: 24px; height: 24px; border: 4px solid white; border-radius: 50%; background: #f59e0b; transform: translate(-50%, -50%); }
+
+
+.reading-position { border: 1px solid #bfd9ce; background: #f0f8f3; border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+.reading-position-heading { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.reading-position-controls { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px; margin-top: 12px; }
+.reading-position-controls label { display: grid; gap: 6px; margin: 0; }
+.reading-position-controls input { width: 100px; min-height: 44px; }
+.reading-position-controls button { min-height: 44px; }
+.reading-page-count { padding-bottom: 10px; }
+.reading-position-message { color: #07533e; }
+.reading-position-summary { padding: 10px 12px; border-left: 3px solid #086b60; background: white; border-radius: 4px; }
+.reading-position small { display: block; line-height: 1.5; color: #43584c; }
+@media(max-width: 600px) { .reading-position-controls button { flex: 1 1 100%; } }
+
+.pdf-scroll { position:relative; height:70vh; min-height:350px; overflow:auto; background:#e6ebe8; border-radius:12px; padding:16px; overflow-anchor:none; }
+.pdf-page { position:relative; margin:0 auto 16px; background:white; box-shadow:0 2px 8px #162d3220; }
+.pdf-page canvas { display:block; }
+.pdf-page-number { position:absolute; right:8px; bottom:4px; font-size:12px; color:#52665d; background:white; padding:0 4px; }

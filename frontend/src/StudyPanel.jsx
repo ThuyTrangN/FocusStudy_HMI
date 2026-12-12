@@ -466,6 +466,9 @@ export default function StudyPanel({
                 <PdfViewer
                   key={snapshot.document_id}
                   documentId={snapshot.document_id}
+                  sessionId={snapshot.id}
+                  pageCount={names[snapshot.document_id]?.page_count}
+                  readOnly={terminal}
                   name={names[snapshot.document_id]?.filename}
                 />
               ) : (
