@@ -7,7 +7,7 @@ and CSRF token retrieval.
 from fastapi import APIRouter, Depends, Response
 from sqlalchemy.orm import Session
 
-from .schemas import Register, User, Login, LoginResult, Token
+from .schemas import Register, UpdateProfile, User, Login, LoginResult, Token
 from .models import UserModel, AuthSessionModel
 from . import service
 from ...core.config import Settings
@@ -50,6 +50,16 @@ def logout(
 def profile(user: UserModel = Depends(require_identity)) -> User:
     """Return the profile of the currently authenticated user."""
     return service.profile(user)
+
+
+@router.patch("/auth/me", status_code=200)
+def update_profile(
+    body: UpdateProfile,
+    user: UserModel = Depends(require_identity),
+    db: Session = Depends(get_db),
+) -> User:
+    """Update the display name of the currently authenticated user."""
+    return service.update_profile(body, user=user, db=db)
 
 
 @router.get("/auth/csrf", status_code=200)

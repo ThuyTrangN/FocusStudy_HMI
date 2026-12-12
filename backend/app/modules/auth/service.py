@@ -14,9 +14,34 @@ from sqlalchemy.orm import Session
 
 from .models import UserModel, AuthSessionModel
 from .repository import Repository
-from .schemas import Register, User, Login, LoginResult, Token
+from .schemas import Register, UpdateProfile, User, Login, LoginResult, Token
 from ...core.config import Settings
 from ...core.errors import ConflictError, UnauthorizedError, AppError
+
+
+MAX_DISPLAY_NAME_LENGTH = 100
+
+
+def validate_display_name(raw_name: str) -> str:
+    """Validate and normalize a user display name."""
+    if not isinstance(raw_name, str):
+        raise AppError(code="INVALID_NAME", message="Tên hiển thị không hợp lệ.", status_code=422)
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_name):
+        raise AppError(
+            code="INVALID_NAME",
+            message="Tên hiển thị không được chứa ký tự điều khiển.",
+            status_code=422,
+        )
+    cleaned = " ".join(raw_name.strip().split())
+    if not cleaned:
+        raise AppError(code="INVALID_NAME", message="Tên không được để trống.", status_code=422)
+    if len(cleaned) > MAX_DISPLAY_NAME_LENGTH:
+        raise AppError(
+            code="INVALID_NAME",
+            message=f"Tên hiển thị không được vượt quá {MAX_DISPLAY_NAME_LENGTH} ký tự.",
+            status_code=422,
+        )
+    return cleaned
 
 
 def hash_password(password: str) -> str:
@@ -61,9 +86,7 @@ def register(body: Register, db: Session) -> User:
     if not email_norm or "@" not in email_norm:
         raise AppError(code="INVALID_EMAIL", message="Email không hợp lệ.", status_code=422)
 
-    name = body.name.strip()
-    if not name:
-        raise AppError(code="INVALID_NAME", message="Tên không được để trống.", status_code=422)
+    name = validate_display_name(body.name)
 
     raw_password = body.password.get_secret_value()
     if len(raw_password) < 4:
@@ -165,6 +188,18 @@ def logout(
 def profile(user: UserModel) -> User:
     """Return the authenticated user profile."""
     return User(id=UUID(user.id), email=user.email_normalized, name=user.name, role=user.role)
+
+
+def update_profile(body: UpdateProfile, user: UserModel, db: Session) -> User:
+    """Validate and update the authenticated user's display name."""
+    cleaned_name = validate_display_name(body.name)
+    repo = Repository(db)
+    updated = repo.update_user_name(user.id, cleaned_name)
+    if updated is None:
+        raise UnauthorizedError(message="Người dùng không tồn tại.")
+    db.commit()
+    db.refresh(updated)
+    return User(id=UUID(updated.id), email=updated.email_normalized, name=updated.name, role=updated.role)
 
 
 def csrf(auth_session: AuthSessionModel) -> Token:

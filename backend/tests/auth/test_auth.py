@@ -161,3 +161,66 @@ def test_csrf_protection_on_mutating_requests(client: TestClient):
     subsequent_me = client.get("/api/v1/auth/me")
     assert subsequent_me.status_code == 401
 
+
+def test_update_display_name_requires_auth_and_csrf(client: TestClient):
+    """PATCH /auth/me requires login (401) and CSRF token (403)."""
+    unauth = client.patch("/api/v1/auth/me", json={"name": "New Name"})
+    assert unauth.status_code == 401
+
+    client.post(
+        "/api/v1/auth/register",
+        json={"email": "rename@example.com", "name": "Old Name", "password": "pass1234"},
+    )
+    login_resp = client.post(
+        "/api/v1/auth/login",
+        json={"email": "rename@example.com", "password": "pass1234"},
+    )
+    csrf_token = login_resp.json()["csrf_token"]
+
+    # Missing CSRF -> 403
+    no_csrf = client.patch("/api/v1/auth/me", json={"name": "New Name"})
+    assert no_csrf.status_code == 403
+
+    # Valid CSRF -> updates and normalizes whitespace
+    ok = client.patch(
+        "/api/v1/auth/me",
+        json={"name": "  Nguyen   Van   Huy  "},
+        headers={"X-CSRF-Token": csrf_token},
+    )
+    assert ok.status_code == 200
+    assert ok.json()["name"] == "Nguyen Van Huy"
+
+    # Persisted on GET /auth/me
+    me = client.get("/api/v1/auth/me")
+    assert me.status_code == 200
+    assert me.json()["name"] == "Nguyen Van Huy"
+
+
+@pytest.mark.parametrize(
+    "bad_name",
+    ["", "   ", "Line1\nLine2", "Tab\tName", "Null\x00Byte", "A" * 101],
+)
+def test_update_display_name_validation(client: TestClient, bad_name: str):
+    """Invalid display names return 422 INVALID_NAME and do not overwrite existing name."""
+    client.post(
+        "/api/v1/auth/register",
+        json={"email": "valname@example.com", "name": "Valid Name", "password": "pass1234"},
+    )
+    login_resp = client.post(
+        "/api/v1/auth/login",
+        json={"email": "valname@example.com", "password": "pass1234"},
+    )
+    csrf_token = login_resp.json()["csrf_token"]
+
+    resp = client.patch(
+        "/api/v1/auth/me",
+        json={"name": bad_name},
+        headers={"X-CSRF-Token": csrf_token},
+    )
+    assert resp.status_code == 422
+    assert resp.json()["error"]["code"] == "INVALID_NAME"
+
+    me = client.get("/api/v1/auth/me")
+    assert me.json()["name"] == "Valid Name"
+
+

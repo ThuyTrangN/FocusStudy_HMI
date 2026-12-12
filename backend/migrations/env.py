@@ -14,7 +14,8 @@ import backend.app.modules.auth.models  # noqa: F401
 import backend.app.modules.sessions.models  # noqa: F401
 import backend.app.modules.support.models  # noqa: F401
 import backend.app.modules.behavior.models  # noqa: F401
-import backend.app.modules.evaluation.models
+import backend.app.modules.calibration.models  # noqa: F401
+import backend.app.modules.evaluation.models  # noqa: F401
 import backend.app.modules.documents.models  # noqa: F401
 
 engine = open_engine(Settings.load().db)

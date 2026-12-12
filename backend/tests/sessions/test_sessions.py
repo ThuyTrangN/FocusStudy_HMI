@@ -274,3 +274,80 @@ def test_delete_study_data(auth_client: TestClient):
     assert list_res.status_code == 200
     assert len(list_res.json()["items"]) == 0
 
+
+def test_snapshot_includes_created_started_ended_timestamps(auth_client: TestClient):
+    """SessionSnapshot and Report expose created_at, started_at, and ended_at."""
+    create_res = auth_client.post(
+        "/api/v1/sessions",
+        json={"goal": "Timestamp check", "planned_duration_ms": 600000, "activity_mode": "reading", "condition": "A"},
+    )
+    assert create_res.status_code == 201
+    created = create_res.json()
+    assert created["created_at"] is not None
+    assert created["started_at"] is None
+    assert created["ended_at"] is None
+
+    sid = created["id"]
+    start_res = auth_client.post(
+        f"/api/v1/sessions/{sid}/start",
+        json={"event_id": str(uuid4()), "expected_state_version": 0, "client_at": datetime.now(timezone.utc).isoformat()},
+    )
+    started = start_res.json()
+    assert started["started_at"] is not None
+    assert started["ended_at"] is None
+
+    finish_res = auth_client.post(
+        f"/api/v1/sessions/{sid}/finish",
+        json={"event_id": str(uuid4()), "expected_state_version": 1, "client_at": datetime.now(timezone.utc).isoformat()},
+    )
+    finished = finish_res.json()
+    assert finished["created_at"] == created["created_at"]
+    assert finished["started_at"] is not None
+    assert finished["ended_at"] is not None
+
+    report_res = auth_client.get(f"/api/v1/sessions/{sid}/report")
+    assert report_res.status_code == 200
+    report = report_res.json()
+    assert report["created_at"] is not None
+    assert report["started_at"] is not None
+    assert report["ended_at"] is not None
+
+
+def test_terminated_session_lifecycle_and_owner_permissions(auth_client: TestClient):
+    """Terminated sessions block reopening/support toggle; other users receive 404."""
+    create_res = auth_client.post(
+        "/api/v1/sessions",
+        json={"goal": "Lifecycle guard", "planned_duration_ms": 600000, "activity_mode": "reading", "condition": "B"},
+    )
+    sid = create_res.json()["id"]
+    auth_client.post(
+        f"/api/v1/sessions/{sid}/cancel",
+        json={"event_id": str(uuid4()), "expected_state_version": 0, "client_at": datetime.now(timezone.utc).isoformat()},
+    )
+
+    # Cannot resume, start, or finish a cancelled session
+    for action in ("start", "resume", "finish", "pause", "break"):
+        r = auth_client.post(
+            f"/api/v1/sessions/{sid}/{action}",
+            json={"event_id": str(uuid4()), "expected_state_version": 1, "client_at": datetime.now(timezone.utc).isoformat()},
+        )
+        assert r.status_code == 409
+
+    # Cannot toggle support on a terminated session
+    sup = auth_client.put(
+        f"/api/v1/sessions/{sid}/support",
+        json={"enabled": False, "event_id": str(uuid4()), "expected_state_version": 1, "client_at": datetime.now(timezone.utc).isoformat()},
+    )
+    assert sup.status_code == 409
+    assert sup.json()["error"]["code"] == "SESSION_TERMINATED"
+
+    # Register & log in as a second user -> cannot access first user's session
+    with TestClient(app) as other:
+        other.post("/api/v1/auth/register", json={"email": "other_guard@example.com", "name": "Other", "password": "pass1234"})
+        login = other.post("/api/v1/auth/login", json={"email": "other_guard@example.com", "password": "pass1234"})
+        other.headers.update({"X-CSRF-Token": login.json()["csrf_token"]})
+        assert other.get(f"/api/v1/sessions/{sid}").status_code == 404
+        assert other.get(f"/api/v1/sessions/{sid}/documents").status_code == 404
+        assert other.delete(f"/api/v1/sessions/{sid}").status_code == 404
+
+

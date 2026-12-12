@@ -69,6 +69,9 @@ async def stream(socket: WebSocket, sid: str):
         if not study_session or study_session.owner_id != user.id:
             await socket.close(code=1008, reason="Session not found or forbidden")
             return
+        if study_session.status in ("completed", "cancelled"):
+            await socket.close(code=1008, reason="Session terminated")
+            return
 
         current_version = study_session.state_version
 
