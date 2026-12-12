@@ -1,383 +1,60 @@
-import React, { useEffect, useRef, useState } from "react";
-import { useApiScope } from "./useApiScope";
+import React,{useEffect,useRef,useState} from "react";
+import {Plus,Search,Play,FileQuestion,BarChart3,RefreshCw,BookOpen,Info} from "lucide-react";
+import {request} from "./api";
+import {StatusBadge} from "./StudyCards";
+import {SESSION_V2,conditions,currentTurn,evaluationStatus} from "./evaluationUi";
+import {readEvaluationSelection,rememberEvaluationSelection} from "./evaluationDrafts";
+import CreateEvaluationDialog from "./CreateEvaluationDialog";
+import EvaluationSurvey from "./EvaluationSurvey";
+import {EvaluationStepper,EvaluationTabs,EvaluationConsent,EvaluationFacts,EvaluationPdfPicker} from "./EvaluationParts";
 
-import Questionnaire from "./Questionnaire";
-
-const states = {
-  ready: "Chờ bắt đầu",
-  running: "Đang học",
-  paused: "Tạm dừng",
-  break: "Đang nghỉ",
-  completed: "Đã hoàn tất",
-  cancelled: "Đã hủy",
-};
-
-export default function EvaluationPanel({ target, onOpenSession }) {
-  const { api, alive } = useApiScope();
-  const lock = useRef(false),
-    selection = useRef(0);
-  const [rows, setRows] = useState([]),
-    [eid, select] = useState(target?.evaluationId || ""),
-    [busy, setBusy] = useState(false);
-  const [message, notify] = useState(""),
-    [form, setForm] = useState(null);
-  const [documents, setDocuments] = useState([]),
-    [documentId, setDocumentId] = useState("");
-  const [catalog, setCatalog] = useState(null);
-  const [fieldErrors, setFieldErrors] = useState([]);
-  const [pendingCreate, setPendingCreate] = useState(null);
-  const [surveyVersion, setSurveyVersion] = useState(0);
-  const [sessionUnknown, setSessionUnknown] = useState(false);
-  const row = rows.find((r) => r.id === eid);
-  async function refresh() {
-    setRows(await api("/evaluations"));
-    setSessionUnknown(false);
-  }
-  async function run(action, success) {
-    if (lock.current) return;
-    lock.current = true;
-    setBusy(true);
-    setFieldErrors([]);
-    notify("Đang xử lý…");
-    try {
-      const result = await action();
-      if (alive() && result !== false) notify(success);
-    } catch (error) {
-      if (alive() && error.name !== "AbortError") {
-        notify(error.message);
-        if (error.status === 422) setFieldErrors(error.details?.issues || []);
-        if (error.status === 409) {
-          await refresh().catch(() => {});
-          notify(
-            "Trạng thái đã thay đổi. Đã yêu cầu tải lại tiến độ; hãy kiểm tra trước khi tiếp tục.",
-          );
-        }
-      }
-    } finally {
-      lock.current = false;
-      if (alive()) setBusy(false);
-    }
-  }
-  useEffect(() => {
-    run(async () => {
-      setCatalog(await api("/evaluation-questionnaires"));
-      await refresh();
-      if (target?.openSurvey) {
-        const progress = await api("/evaluations/" + target.evaluationId);
-        const session = progress.sessions.find(
-          (s) => s.id === target.sessionId,
-        );
-        if (session?.status === "completed") {
-          const path = "/sessions/" + session.id + "/survey";
-          const loaded = session.surveyed ? await readSurvey(path) : { saved: null, etag: '"none"' };
-          setForm({ path, final: false, ...loaded });
-        }
-      }
-    }, "Đã tải tiến độ buổi đánh giá.");
-    return () => {
-      selection.current++;
-    };
-  }, []);
-  async function loadDocuments() {
-    let cursor = null;
-    const items = [];
-    do {
-      const page = await api(
-        "/documents?limit=100" +
-          (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""),
-      );
-      items.push(...page.items);
-      cursor = page.next_cursor;
-    } while (cursor);
-    setDocuments(items);
-  }
-  function create(event) {
-    event.preventDefault();
-    const values = new FormData(event.currentTarget);
-    const body = {
-      participant_code: values.get("code"),
-      order: values.get("order"),
-      document_codes: [values.get("d1"), values.get("d2")],
-      consent: values.get("consent") === "on",
-      consent_version: catalog.consent.version,
-    };
-    const attempt = pendingCreate || { body, requestId: crypto.randomUUID() };
-    setPendingCreate(attempt);
-    run(async () => {
-      const created = await api("/evaluations", "POST", attempt.body, {
-        "X-Idempotency-Key": attempt.requestId,
-      });
-      setRows((old) => [
-        created,
-        ...old.filter((item) => item.id !== created.id),
-      ]);
-      select(created.id);
-      setForm(null);
-      setPendingCreate(null);
-      try {
-        await refresh();
-      } catch {
-        notify(
-          "Buổi đã tạo. Chưa tải được danh sách; bấm Tải lại tiến độ để thử lại.",
-        );
-        return false;
-      }
-    }, "Đã tạo buổi đánh giá.");
-  }
-  async function readSurvey(path) {
-    const response = await api(path, "GET", undefined, {}, { responseType: "response" });
-    const saved = await response.json();
-    if (!alive()) throw new DOMException("Aborted", "AbortError");
-    return { saved, etag: response.headers.get("ETag") };
-  }
-  function reopen() {
-    const token = selection.current;
-    run(async () => {
-      let loaded;
-      try { loaded = await readSurvey(form.path); }
-      catch (e) {
-        if (e.status !== 404) throw e;
-        loaded = { saved: null, etag: '"none"' };
-      }
-      if (token !== selection.current) return false;
-      setForm({ ...form, ...loaded });
-      setFieldErrors([]);
-      setSurveyVersion(v => v + 1);
-    }, "Đã mở lại bản lưu từ máy chủ; các thay đổi chưa lưu được bỏ.");
-  }
-  function openSurvey(path, exists, final = false) {
-    const token = selection.current;
-    run(
-      async () => {
-        const loaded = exists ? await readSurvey(path) : { saved: null, etag: '"none"' };
-        if (token !== selection.current) return false;
-        setFieldErrors([]);
-        setForm({ path, final, ...loaded });
-        setSurveyVersion((v) => v + 1);
-      },
-      exists ? "Đã đọc câu trả lời đã lưu." : "Có thể điền khảo sát.",
-    );
-  }
-  return (
-    <section>
-      <h2>Buổi đánh giá</h2>
-      <p>
-        Bản thử pilot. Hiệu quả hỗ trợ ở A/B cần được kiểm chứng khi tích hợp
-        Support.
-      </p>
-      <p role="status">{message}</p>
-      {!catalog && <div>
-        <p role="status">{busy ? "Đang tải nội dung câu hỏi và thông báo tham gia…" : "Chưa tải được nội dung khảo sát."}</p>
-        <button disabled={busy} onClick={() => run(async () => {
-          setCatalog(await api("/evaluation-questionnaires"));
-          await refresh();
-        }, "Đã tải nội dung khảo sát và tiến độ.")}>Tải lại nội dung khảo sát</button>
-      </div>}
-      {fieldErrors.length > 0 && <div role="alert"><p>Kiểm tra các trường sau:</p><ul>{fieldErrors.map((e,i) => <li key={i}>{catalog?.feedback_labels[e.loc?.at(-1)] || e.loc?.at(-1)}: Giá trị thiếu, vượt giới hạn hoặc không phù hợp với câu trả lời liên quan.</li>)}</ul></div>}
-      <fieldset disabled={busy || !catalog}>
-        <legend>Thiết lập và tiến độ</legend>
-        <details>
-          <summary>Tạo buổi đánh giá</summary>
-          <form onSubmit={create}>
-            {pendingCreate && (
-              <p>
-                Chưa xác nhận được yêu cầu tạo buổi. Bấm “Thử lại tạo buổi” để
-                kiểm tra bằng cùng mã yêu cầu.
-              </p>
-            )}
-            <label>
-              Mã người tham gia{" "}
-              <input required name="code" pattern="[A-Za-z0-9_\\-]{1,32}" />
-            </label>
-            <label>
-              Thứ tự{" "}
-              <select name="order">
-                <option value="A_FIRST">A rồi B</option>
-                <option value="B_FIRST">B rồi A</option>
-              </select>
-            </label>
-            {["d1", "d2"].map((key, i) => (
-              <label key={key}>
-                Mã tài liệu lượt {i + 1}{" "}
-                <input name={key} required maxLength={64} />
-              </label>
-            ))}
-            {catalog && <div><h4>{catalog.consent.title}</h4><p>{catalog.consent.text}</p><p>Phiên bản thông báo: {catalog.consent.version}</p></div>}
-            <label><input required name="consent" type="checkbox" /> Tôi đã đọc thông báo và chủ động đồng ý tham gia thử demo theo phiên bản trên.</label>
-            <button>{pendingCreate ? "Thử lại tạo buổi" : "Tạo buổi"}</button>
-          </form>
-        </details>
-        <label>
-          Chọn buổi{" "}
-          <select
-            aria-label="Chọn buổi"
-            value={eid}
-            onChange={(e) => {
-              selection.current++;
-              select(e.target.value);
-              setForm(null);
-              setDocumentId("");
-            }}
-          >
-            <option value="">Chọn buổi đánh giá</option>
-            {rows.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.participant_code} · {r.order[0]} trước · {r.id.slice(0, 8)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button onClick={() => run(refresh, "Đã cập nhật tiến độ.")}>
-          Tải lại tiến độ
-        </button>
-        {row && (
-          <>
-            <p>{row.consent_version && row.consented_at
-              ? `Đã đồng ý: ${row.consent_version} · ${new Date(row.consented_at).toLocaleString("vi-VN")} (thời điểm server)`
-              : "Đã ghi đồng ý theo dữ liệu cũ; chưa ghi nhận phiên bản thông báo/thời điểm xác nhận."}</p>
-            <h3>Tiến độ {row.order === "A_FIRST" ? "A → B" : "B → A"}</h3>
-            <p>
-              {row.pair_complete
-                ? "Đã đủ hai phiên và khảo sát."
-                : "Chưa đủ hai phiên và khảo sát."}
-            </p>
-            {row.sessions.map((s) => (
-              <div key={s.id}>
-                <strong>
-                  Phiên {s.condition} · {states[s.status]}
-                </strong>{" "}
-                <button onClick={() => onOpenSession(s.id)}>
-                  Mở phiên học
-                </button>
-                {s.status === "completed" && (
-                  <button
-                    onClick={() =>
-                      openSurvey("/sessions/" + s.id + "/survey", s.surveyed)
-                    }
-                  >
-                    {s.surveyed
-                      ? "Xem / sửa khảo sát"
-                      : "Điền khảo sát sau phiên"}
-                  </button>
-                )}
-              </div>
-            ))}
-            {!row.next_condition &&
-              !row.pair_complete &&
-              row.sessions.every(
-                (s) => s.status === "cancelled" || s.surveyed,
-              ) && (
-                <p>
-                  Thiếu phiên trước trong cặp đã thực hiện. Hãy tạo buổi mới để
-                  giữ đúng thứ tự thử.
-                </p>
-              )}
-            {row.next_condition && (
-              <div>
-                <button
-                  onClick={() => run(loadDocuments, "Đã tải danh sách PDF.")}
-                >
-                  Chọn từ tài liệu đã tải lên
-                </button>
-                <label>
-                  PDF dùng cho lượt này{" "}
-                  <select
-                    value={documentId}
-                    onChange={(e) => setDocumentId(e.target.value)}
-                  >
-                    <option value="">Dùng mã tài liệu, chưa gắn PDF</option>
-                    {documents.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.filename}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-            )}
-            {sessionUnknown && (
-              <p role="alert">
-                Chưa xác nhận được phiên đã tạo. Tải lại tiến độ trước khi tạo
-                tiếp.
-              </p>
-            )}
-            {row.next_condition && (
-              <button
-                disabled={sessionUnknown}
-                onClick={() =>
-                  run(async () => {
-                    setSessionUnknown(true);
-                    const code =
-                      row.document_codes[
-                        row.next_condition === row.order[0] ? 0 : 1
-                      ];
-                    const created = await api("/sessions", "POST", {
-                      evaluation_id: eid,
-                      condition: row.next_condition,
-                      activity_mode: "reading",
-                      goal: "Đọc tài liệu " + code,
-                      planned_duration_ms: 1500000,
-                      document_id: documentId || null,
-                    });
-                    onOpenSession(created.id);
-                  }, "Đã tạo phiên đọc 25 phút.")
-                }
-              >
-                Tạo phiên {row.next_condition} · đọc{" "}
-                {
-                  row.document_codes[
-                    row.next_condition === row.order[0] ? 0 : 1
-                  ]
-                }{" "}
-                (25 phút)
-              </button>
-            )}
-            {row.pair_complete && (
-              <button
-                onClick={() =>
-                  openSurvey(
-                    "/evaluations/" + eid + "/survey",
-                    row.final_submitted,
-                    true,
-                  )
-                }
-              >
-                {row.final_submitted
-                  ? "Xem / sửa khảo sát cuối buổi"
-                  : "Điền khảo sát cuối buổi"}
-              </button>
-            )}
-          </>
-        )}
-        {form && catalog && (<>
-          <button type="button" onClick={reopen}>Mở lại bản đã lưu (bỏ thay đổi chưa lưu)</button>
-          <Questionnaire
-            catalog={catalog}
-            key={form.path + "-" + surveyVersion}
-            final={form.final}
-            saved={form.saved}
-            submit={(body) =>
-              run(async () => {
-                const response = await api(form.path, "PUT", body, { "If-Match": form.etag || '"none"' }, { responseType: "response" });
-                const saved = await response.json();
-                if (!alive()) return false;
-                setFieldErrors([]);
-                setForm({ ...form, saved, etag: response.headers.get("ETag") });
-                setSurveyVersion((v) => v + 1);
-                notify("Đã lưu câu trả lời.");
-                try {
-                  await refresh();
-                } catch {
-                  notify(
-                    "Đã lưu câu trả lời. Chưa tải được tiến độ; bấm Tải lại tiến độ để thử lại.",
-                  );
-                  return false;
-                }
-              }, "Đã lưu câu trả lời.")
-            }
-          />
-        </>)}
-      </fieldset>
-    </section>
-  );
+export default function EvaluationPanel({userId,target,onOpenSession,onReport,onSelection}){
+ const [rows,setRows]=useState([]),[catalog,setCatalog]=useState(null),[eid,setEid]=useState(target?.evaluationId||readEvaluationSelection(userId)),[detail,setDetail]=useState(null),[metadata,setMetadata]=useState({}),[tab,setTab]=useState("info"),[search,setSearch]=useState(""),[status,setStatus]=useState(""),[loading,setLoading]=useState(true),[detailLoading,setDetailLoading]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(""),[detailError,setDetailError]=useState(""),[notice,setNotice]=useState(""),[create,setCreate]=useState(false),[picker,setPicker]=useState(""),[pdfs,setPdfs]=useState({}),[form,setForm]=useState(null),[revision,setRevision]=useState(0),[detailRevision,setDetailRevision]=useState(0),[uncertain,setUncertain]=useState(""),[blocked,setBlocked]=useState("");
+ const scope=useRef(null),detailScope=useRef(null),alive=useRef(true),selected=useRef(eid),lock=useRef(false),commands=useRef(new Map()),autoSurvey=useRef(false);
+ selected.current=eid;
+ useEffect(()=>{alive.current=true;return()=>{alive.current=false;scope.current?.abort();detailScope.current?.abort();};},[]);
+ useEffect(()=>{const c=new AbortController();scope.current=c;setLoading(true);setError("");Promise.all([request("/evaluation-questionnaires",{signal:c.signal}),request("/evaluations",{signal:c.signal})]).then(([cat,list])=>{if(c.signal.aborted)return;setCatalog(cat);setRows(list);if(!selected.current||(!target?.evaluationId&&!list.some(e=>e.id===selected.current))){const first=list[0]?.id||"";setDetail(null);setMetadata({});setDetailError("");setEid(first);rememberEvaluationSelection(userId,first);onSelection?.(first);}}).catch(e=>{if(!c.signal.aborted)setError(e.message);}).finally(()=>{if(!c.signal.aborted)setLoading(false);});return()=>c.abort();},[revision]);
+ async function readDetail(id,signal){
+  const value=await request("/evaluations/"+id,{signal});
+  const entries=await Promise.all(value.sessions.map(async s=>{try{const snapshot=await request("/sessions/"+s.id,{signal});let filename="";if(snapshot.document_id){try{filename=(await request("/documents/"+snapshot.document_id,{signal})).filename;}catch(e){if(e.status!==404)throw e;filename="PDF không còn khả dụng";}}return[s.id,{...snapshot,filename}];}catch(e){if(signal?.aborted)throw e;return[s.id,{unavailable:true}];}}));
+  if(signal?.aborted)throw new DOMException("Aborted","AbortError");return {value,metadata:Object.fromEntries(entries)};
+ }
+ useEffect(()=>{if(!eid)return;const c=new AbortController();detailScope.current=c;setDetail(null);setMetadata({});setDetailLoading(true);setDetailError("");setBlocked("");
+  readDetail(eid,c.signal).then(result=>{if(c.signal.aborted||selected.current!==eid)return;rememberEvaluationSelection(userId,result.value.id);onSelection?.(result.value.id);setDetail(result.value);setMetadata(result.metadata);setRows(old=>old.map(r=>r.id===eid?result.value:r));if(target?.openSurvey&&!autoSurvey.current&&target.evaluationId===eid){autoSurvey.current=true;const s=result.value.sessions.find(s=>s.id===target.sessionId);if(s?.status==="completed")openSurvey(result.value,s,false,result.metadata);else setDetailError("Lượt này chưa đủ điều kiện mở khảo sát.");}}).catch(e=>{if(!c.signal.aborted){setDetailError(e.message);if(e.status===404)setDetail(null);}}).finally(()=>{if(!c.signal.aborted)setDetailLoading(false);});return()=>c.abort();
+ },[eid,detailRevision]);
+ async function refreshDetail(){const id=selected.current;const c=detailScope.current;const result=await readDetail(id,c?.signal);if(alive.current&&selected.current===id&&!c?.signal.aborted){rememberEvaluationSelection(userId,result.value.id);onSelection?.(result.value.id);setDetail(result.value);setMetadata(result.metadata);setRows(old=>old.map(r=>r.id===id?result.value:r));}return result.value;}
+ function choose(id){if(lock.current)return;setEid(id);setDetail(null);setMetadata({});setDetailError("");setForm(null);setTab("info");setPdfs({});setNotice("");setUncertain("");rememberEvaluationSelection(userId,id);onSelection?.(id);}
+ async function openSurvey(e,s,final=false,meta=metadata){if(lock.current)return;lock.current=true;setBusy(true);setDetailError("");const c=detailScope.current;try{const fresh=await request(`/evaluations/${e.id}`,{signal:c?.signal});if(c?.signal.aborted||!alive.current||selected.current!==e.id)return;setDetail(fresh);setRows(old=>old.map(r=>r.id===fresh.id?fresh:r));const linked=s&&fresh.sessions.find(v=>v.id===s.id);if(final&&!fresh.pair_complete||!final&&linked?.status!=="completed")throw new Error("Tiến độ đã thay đổi; lượt này chưa đủ điều kiện mở khảo sát.");const order=conditions(fresh),turn=linked?order.indexOf(linked.condition):null;setForm({path:final?`/evaluations/${fresh.id}/survey`:`/sessions/${linked.id}/survey`,final,participant:fresh.participant_code,condition:linked?.condition,turn:turn+1,code:turn!=null?fresh.document_codes[turn]:"",filename:linked?meta[linked.id]?.filename:""});}catch(error){if(!c?.signal.aborted&&alive.current)setDetailError(error.message);}finally{lock.current=false;if(alive.current)setBusy(false);}}
+ async function start(condition){
+  if(lock.current)return;lock.current=true;setBusy(true);setDetailError("");setNotice("");setBlocked("");const id=selected.current,c=detailScope.current;let sid="",phase="checking";
+  try{
+   const fresh=await request(`/evaluations/${id}`,{signal:c?.signal});if(!alive.current||selected.current!==id)return;setDetail(fresh);setRows(old=>old.map(r=>r.id===id?fresh:r));if(fresh.consent!==true)throw new Error("Buổi chưa ghi nhận đồng ý tham gia hợp lệ.");
+   let current=currentTurn(fresh,condition);
+   if(!current&&uncertain===condition){setUncertain("");setNotice("Chưa thấy phiên đã tạo trong tiến độ mới. Kiểm tra trước khi bấm Bắt đầu lần nữa.");return;}
+   if(!current){if(fresh.next_condition!==condition)throw new Error("Chưa mở lượt này. Cần hoàn thành lượt và khảo sát trước đó.");phase="creating";setUncertain(condition);const index=conditions(fresh).indexOf(condition),doc=pdfs[condition];const made=await request("/sessions",{method:"POST",body:{evaluation_id:id,condition,activity_mode:"reading",goal:"Đọc tài liệu "+fresh.document_codes[index],planned_duration_ms:1500000,document_id:doc?.id||null},signal:c?.signal});sid=made.id;current=made;}
+   sid=current.id;phase="starting";let snapshot=await request("/sessions/"+sid,{signal:c?.signal});if(snapshot.evaluation_id!==id||snapshot.condition!==condition)throw new Error("Phiên không khớp buổi/lượt đang chọn.");
+   if(snapshot.status==="ready"){
+    let body=commands.current.get(sid);if(body&&body.expected_state_version!==snapshot.state_version){commands.current.delete(sid);setNotice("Phiên đã thay đổi. Đã đối chiếu; bấm Bắt đầu lần nữa khi sẵn sàng.");setUncertain("");return;}
+    body ||= {event_id:crypto.randomUUID(),expected_state_version:snapshot.state_version,client_at:new Date().toISOString()};commands.current.set(sid,body);await request(`/sessions/${sid}/start`,{method:"POST",body,signal:c?.signal});snapshot=await request("/sessions/"+sid,{signal:c?.signal});
+   }
+   if(!["running","paused","break"].includes(snapshot.status))throw new Error("Phiên đã đổi trạng thái. Cập nhật tiến độ trước khi tiếp tục.");
+   setUncertain("");commands.current.delete(sid);if(alive.current&&selected.current===id)onOpenSession(sid,{evaluationId:id});
+  }catch(e){if(!alive.current||c?.signal.aborted)return;
+   if(phase==="starting"&&sid&&(!e.status||e.status>=500)){try{const s=await request("/sessions/"+sid,{signal:c?.signal});if(["running","paused","break"].includes(s.status)){setUncertain("");if(alive.current)onOpenSession(sid,{evaluationId:id});return;}}catch{}}
+   if(e.details?.active_session_id)setBlocked(e.details.active_session_id);
+   if(e.code==="ACTIVE_SESSION_EXISTS")setDetailError("Bạn đang có phiên học chưa kết thúc. Có thể mở phiên đó hoặc hoàn tất trước khi tạo lượt mới.");else setDetailError(e.message);
+   if(!e.status||e.status>=500)setUncertain(condition);else setUncertain("");try{await refreshDetail();}catch{}
+  }finally{lock.current=false;if(alive.current)setBusy(false);}
+ }
+ const filtered=rows.filter(e=>(!search||e.participant_code.toLowerCase().includes(search.toLowerCase())||e.id.toLowerCase().includes(search.toLowerCase()))&&(!status||evaluationStatus(e)===status));
+ if(form&&catalog)return <EvaluationSurvey key={form.path} userId={userId} context={form} catalog={catalog} onBack={()=>{setForm(null);setDetailRevision(v=>v+1);}} onSaved={refreshDetail}/>;
+ return <section className="evaluation-v6"><div className="fs-page-heading"><div><h1>Buổi đánh giá</h1><p>Quản lý lượt trải nghiệm A/B và câu trả lời khảo sát của bạn.</p></div><div className="evaluation-heading-actions"><button type="button" disabled={busy||loading||!catalog?.session_versions?.includes(SESSION_V2)} className="primary" onClick={()=>setCreate(true)}><Plus size={17}/>Tạo buổi đánh giá</button><button type="button" aria-label="Tải lại tiến độ đánh giá" disabled={busy||loading} onClick={()=>{setRevision(v=>v+1);setDetailRevision(v=>v+1);}}><RefreshCw size={17}/></button></div></div>{catalog&&!catalog.session_versions.includes(SESSION_V2)&&<p className="evaluation-note" role="alert">Máy chủ chưa hỗ trợ khảo sát sau phiên session-pilot-v2. Không tạo buổi mới hoặc giả gửi payload v1 dưới nhãn v2.</p>}{loading&&<p role="status">Đang tải danh sách và nội dung đánh giá…</p>}{error&&<p role="alert">{error} <button type="button" onClick={()=>setRevision(v=>v+1)}>Thử tải lại đánh giá</button></p>}{notice&&<p role="status" className="evaluation-success">{notice}</p>}
+  <div className="evaluation-layout"><aside className="evaluation-list-panel" aria-label="Danh sách buổi đánh giá"><h2>Danh sách buổi đánh giá</h2><label className="evaluation-search"><Search size={16}/><input aria-label="Tìm buổi đánh giá" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Tìm mã người tham gia hoặc mã buổi…"/></label><label>Trạng thái<select aria-label="Lọc trạng thái buổi đánh giá" value={status} onChange={e=>setStatus(e.target.value)}><option value="">Tất cả trạng thái</option>{[...new Set(rows.map(evaluationStatus))].map(s=><option key={s}>{s}</option>)}</select></label><p className="evaluation-subtle">{filtered.length}/{rows.length} buổi · Lọc trên toàn bộ danh sách tài khoản.</p><ul>{filtered.map(e=><li key={e.id}><button type="button" disabled={busy} className={eid===e.id?"selected":""} aria-pressed={eid===e.id} onClick={()=>choose(e.id)}><BookOpen size={18}/><span><strong>{e.participant_code}</strong><small>{conditions(e).join(" → ")} · {e.document_codes.join(", ")}</small></span><span className="evaluation-state">{evaluationStatus(e)}</span></button></li>)}</ul>{!loading&&!filtered.length&&<p>{rows.length?"Không có buổi phù hợp.":"Bạn chưa có buổi đánh giá."}</p>}<div className="evaluation-list-note"><Info size={17}/><span>Camera chỉ bật khi bạn chủ động cho phép trong phiên học.</span></div></aside>
+  <div className="evaluation-detail">{detailLoading&&<p role="status">Đang tải chi tiết buổi…</p>}{detailError&&<p role="alert">{detailError} <button type="button" disabled={busy} onClick={()=>setDetailRevision(v=>v+1)}>Cập nhật tiến độ</button></p>}{blocked&&<button type="button" disabled={busy} onClick={()=>onOpenSession(blocked)}>Mở phiên đang có</button>}{detail&&catalog&&<><div className="evaluation-detail-title"><h2>Chi tiết buổi đánh giá: {detail.participant_code}</h2><span className="evaluation-state">{evaluationStatus(detail)}</span></div><EvaluationTabs value={tab} onChange={setTab}/><section role="tabpanel" id={"evaluation-tab-"+tab} aria-labelledby={"evaluation-trigger-"+tab}>
+   {tab==="consent"&&<EvaluationConsent evaluation={detail} catalog={catalog}/>}
+   {tab==="info"&&<><EvaluationStepper evaluation={detail}/><div className="evaluation-progress-grid"><article className="evaluation-information"><h3>Thông tin đánh giá</h3><EvaluationFacts evaluation={detail} metadata={metadata}/><div className="evaluation-note"><strong>Khác biệt giữa hai điều kiện</strong><p>Cả A và B có lời nhắc nền tảng. Chỉ ở B, sau khi máy chủ ghi nhận “Đang ghi chép”, nhóm nhắc nhìn xuống được hoãn 3 phút. Cơ chế này chỉ áp dụng cho nhóm nhắc nhìn xuống sau phản hồi.</p></div></article><div className="evaluation-turns">{conditions(detail).map((condition,index)=>{const s=currentTurn(detail,condition),m=s&&metadata[s.id],allowed=s?["ready","running","paused","break"].includes(s.status):detail.next_condition===condition;return <article className="evaluation-turn" key={condition}><header><h3>Phiên {condition} <small>· Lượt {index+1}</small></h3>{s?<StatusBadge status={s.status}/>:<span>{allowed?"Sẵn sàng":"Chưa mở"}</span>}</header><p><BookOpen size={16}/><strong>{detail.document_codes[index]}</strong> · {s?m?.unavailable?"Chưa đọc được thông tin PDF":m?.filename||"Chưa có PDF được chọn":pdfs[condition]?.filename||"Chưa chọn PDF"}</p>{!s&&allowed&&<button type="button" disabled={busy} onClick={()=>setPicker(condition)}>Chọn PDF cho phiên {condition}</button>}<div className="evaluation-turn-actions"><button type="button" className="primary" disabled={busy||!allowed||!detail.consent||(!s&&!catalog.session_versions.includes(SESSION_V2))} onClick={()=>start(condition)}><Play size={15}/>{uncertain===condition?`Đối chiếu lượt ${condition}`:s?.status==="ready"?`Bắt đầu phiên ${condition}`:s&&allowed?`Tiếp tục phiên ${condition}`:`Bắt đầu phiên ${condition}`}</button><button type="button" disabled={busy||s?.status!=="completed"} onClick={()=>openSurvey(detail,s)}><FileQuestion size={15}/>{s?.surveyed?`Xem khảo sát ${condition}`:`Khảo sát ${condition}`}</button><button type="button" disabled={busy||!s} onClick={()=>onReport?.(s.id,detail.id)}><BarChart3 size={15}/>Xem báo cáo</button></div>{!allowed&&!s&&<small>Cần hoàn tất lượt và khảo sát trước đó.</small>}{s?.status==="completed"&&!s.surveyed&&<small>Hoàn tất khảo sát lượt này để mở bước tiếp theo.</small>}{detail.sessions.filter(x=>x.condition===condition&&x.status==="cancelled").length>0&&<details className="evaluation-cancelled"><summary>Lượt đã hủy — không tính là hoàn thành</summary>{detail.sessions.filter(x=>x.condition===condition&&x.status==="cancelled").map((cancelled,n)=><button type="button" key={cancelled.id} onClick={()=>onReport?.(cancelled.id,detail.id)}>Báo cáo lượt đã hủy {n+1}</button>)}</details>}</article>;})}<article className="evaluation-final"><h3>Khảo sát SUS</h3><p>{detail.pair_complete?"Đã đủ hai lượt và khảo sát sau phiên.":"Cần hoàn tất hai lượt và hai khảo sát sau phiên."}</p><button type="button" disabled={busy||!detail.pair_complete} onClick={()=>openSurvey(detail,null,true)}>{detail.final_submitted?"Xem khảo sát SUS":"Điền khảo sát SUS"}</button></article></div></div></>}
+   {tab==="documents"&&<><h3>Tài liệu & cấu hình</h3><EvaluationFacts evaluation={detail} metadata={metadata}/><p>Mã tài liệu đánh giá và file PDF là hai thông tin khác nhau. PDF chỉ được gắn khi tạo lượt; trang này không tự thay tài liệu của phiên đã bắt đầu.</p><p>Lượt mới dùng hoạt động đọc, thời lượng dự kiến 25 phút theo thiết lập demo hiện có. Camera tùy chọn.</p><p>Khảo sát sau phiên mới: {SESSION_V2}. Câu trả lời cũ giữ nguyên version đã lưu.</p></>}
+  </section></>}{!detail&&!detailLoading&&!detailError&&<p>Chọn một buổi hoặc tạo buổi đánh giá mới để bắt đầu.</p>}</div></div>
+  {create&&catalog&&<CreateEvaluationDialog catalog={catalog} userId={userId} onClose={()=>{setCreate(false);setRevision(v=>v+1);}} onCreated={value=>{setCreate(false);setRows(old=>[value,...old.filter(e=>e.id!==value.id)]);choose(value.id);setTab("consent");setNotice("Đã tạo buổi và ghi nhận đồng ý tham gia từ máy chủ.");}}/>}{picker&&<EvaluationPdfPicker onClose={()=>setPicker("")} onSelect={doc=>{setPdfs(old=>({...old,[picker]:doc}));setPicker("");}}/>}
+ </section>;
 }
