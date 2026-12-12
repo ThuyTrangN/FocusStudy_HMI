@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from . import service
 from .schemas import (
     CreateSession,
+    BreakCommand,
     ReadingPosition,
     ReadingPositionUpdate,
     DashboardResponse,
@@ -18,6 +19,7 @@ from .schemas import (
     DocumentCommand,
     SessionDocumentList,
     SessionSnapshot,
+    NumberedSessionPage,
     SessionSortBy,
     SortOrder,
     Status,
@@ -46,6 +48,8 @@ def create(
 def list_sessions(
     cursor: str | None = Query(None, max_length=2048),
     limit: int = Query(20, ge=1, le=100),
+    page: int | None = Query(None, ge=1),
+    as_of: UTC | None = None,
     status: list[Status] | None = Query(None),
     q: str | None = Query(None, max_length=200),
     goal: str | None = Query(None, max_length=200),
@@ -58,10 +62,12 @@ def list_sessions(
     user: UserModel = Depends(require_identity),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
-) -> Page[SessionSnapshot]:
+) -> Page[SessionSnapshot] | NumberedSessionPage:
     """List study sessions owned by user with search, filters, sorting, and stable pagination."""
     return service.list_sessions(
         cursor=cursor,
+        page=page,
+        page_as_of=as_of,
         limit=limit,
         status=status,
         q=q,
@@ -133,7 +139,7 @@ def pause_session(
 @router.post("/sessions/{sid}/break", status_code=200)
 def break_session(
     sid: UUID,
-    body: Command,
+    body: BreakCommand,
     user: UserModel = Depends(require_identity),
     db: Session = Depends(get_db),
 ) -> SessionSnapshot:

@@ -212,7 +212,7 @@ def test_migration_preserves_existing_data_and_cascades(tmp_path, monkeypatch):
     monkeypatch.setenv("FOCUSSTUDY_DOCS", str(tmp_path / "docs"))
     monkeypatch.setenv("FOCUSSTUDY_MODELS", str(tmp_path / "models"))
     config = Config(str(Path(__file__).resolve().parents[2] / "alembic.ini"))
-    assert ScriptDirectory.from_config(config).get_heads() == ["20261212_02"]
+    assert ScriptDirectory.from_config(config).get_heads() == ["20261212_04"]
     command.upgrade(config, "20261206_01")
     engine = open_engine(db_path)
     uid, sid, did = [str(uuid4()) for _ in range(3)]
@@ -222,14 +222,21 @@ def test_migration_preserves_existing_data_and_cascades(tmp_path, monkeypatch):
         db.add(DocumentRecord(id=did, owner_id=uid, filename="legacy.pdf", storage_key="fixture",
                               file_size=10, sha256="a" * 64, page_count=3,
                               created_at="2026-01-01T00:00:00Z"))
-        db.add(StudySessionModel(id=sid, owner_id=uid, document_id=did, goal="Keep",
-                                planned_duration_ms=60000, activity_mode="reading", condition="A"))
+        # Insert legacy columns explicitly: the current ORM has newer fields.
+        db.execute(text("""INSERT INTO study_sessions
+            (id, owner_id, document_id, goal, planned_duration_ms, activity_mode,
+             condition, status, state_version, config_version, model_versions_json, created_at)
+            VALUES (:sid, :uid, :did, 'Keep', 60000, 'reading', 'A', 'ready', 0,
+                    '1.0', '{}', :now)"""),
+            {"sid": sid, "uid": uid, "did": did, "now": datetime.now(timezone.utc)})
         db.flush()
         db.add(SessionDocumentModel(session_id=sid, document_id=did))
         db.commit()
     command.upgrade(config, "head")
     with engine.begin() as conn:
         assert conn.scalar(text("SELECT goal FROM study_sessions WHERE id=:sid"), {"sid": sid}) == "Keep"
+        assert conn.execute(text("SELECT break_duration_ms, break_ends_at FROM study_sessions WHERE id=:sid"), {"sid": sid}).one() == (None, None)
+        assert conn.scalar(text("SELECT camera_history_started_at FROM study_sessions WHERE id=:sid"), {"sid": sid}) is None
         assert conn.scalar(text("SELECT count(*) FROM session_documents")) == 1
         assert conn.scalar(text("SELECT count(*) FROM session_document_positions")) == 0
         conn.execute(text("INSERT INTO session_document_positions VALUES (:sid,:did,2,125,:now)"),

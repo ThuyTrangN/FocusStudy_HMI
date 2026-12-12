@@ -227,7 +227,8 @@ def test_migration_preserves_legacy_on_copy_and_fresh(tmp_path,monkeypatch):
     monkeypatch.setenv('FOCUSSTUDY_DB',str(upgraded));command.upgrade(config,'head')
     with sqlite3.connect(upgraded) as db, sqlite3.connect(source) as old:
         for table in ('users','documents','study_sessions','session_documents','session_surveys','evaluation_surveys'):
-            assert db.execute('select * from '+table).fetchall()==old.execute('select * from '+table).fetchall()
+            columns = ','.join(row[1] for row in old.execute('pragma table_info('+table+')'))
+            assert db.execute('select '+columns+' from '+table).fetchall()==old.execute('select '+columns+' from '+table).fetchall()
         assert db.execute('select payload,consent_version,consented_at from evaluations').fetchone()==(payload,None,None)
         assert db.execute('select count(*) from session_survey_revisions').fetchone()==(0,)
         assert db.execute('pragma integrity_check').fetchone()==('ok',)
