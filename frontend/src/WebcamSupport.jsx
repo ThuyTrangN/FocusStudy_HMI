@@ -5,7 +5,7 @@ import { useCalibration } from "./useCalibration";
 import SupportPrompts from "./SupportPrompts";
 import { cameraError, newEvent } from "./cameraUi";
 
-export default function WebcamSupport({ api, snapshot, onSnapshot }) {
+export default function WebcamSupport({ api, snapshot, onSnapshot, userId }) {
   const [camera, setCamera] = useState(false), [opening, setOpening] = useState(false), [permission, setPermission] = useState(false), [wizard, setWizard] = useState(false), [collapsed, setCollapsed] = useState(false);
   const [socketState, setSocketState] = useState("off"), [signal, setSignal] = useState(null), [prompt, setPrompt] = useState(null), [error, setError] = useState(""), [sound, setSound] = useState(true);
   const [models, setModels] = useState(null), [modelError, setModelError] = useState(false), [modelRevision, setModelRevision] = useState(0), [supportBusy, setSupportBusy] = useState(false), [supportAttempt, setSupportAttempt] = useState(null);

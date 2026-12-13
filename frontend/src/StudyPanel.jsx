@@ -9,12 +9,12 @@ import SessionSetup from "./SessionSetup";
 import { AddDocumentsDialog, RemoveDocumentDialog } from "./DocumentDialogs";
 import { DocumentMenu } from "./DocumentUi";
 import { ExternalLink, Trash2 } from "lucide-react";
-import PdfViewer from "./PdfViewer";
+import PdfTabs from "./PdfTabs";
 import WebcamSupport from "./WebcamSupport";
 import { useInteractionTracking } from "./useInteractionTracking";
 import { readSetup } from "./setupRecovery";
 
-export default function StudyPanel({ sessionId, userId, cameraRequested = false, onOpen, onSessions, onReport, onEvaluation, onChanged }) {
+export default function StudyPanel({ sessionId, userId, cameraRequested = false, onOpen, onSessions, onReport, onEvaluation, onChanged, registerLeave }) {
   const { api, alive } = useApiScope();
   const [snapshot, setSnapshot] = useState(null), [links, setLinks] = useState(null), [names, setNames] = useState({}), [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [message, setMessage] = useState(""), [pending, setPending] = useState(null);
   const [received, setReceived] = useState(0), [now, setNow] = useState(performance.now()), [addDocuments, setAddDocuments] = useState(false), [removeId, setRemoveId] = useState(null), [breakMinutes, setBreakMinutes] = useState("5"), [fullscreen, setFullscreen] = useState(false);
@@ -72,13 +72,13 @@ export default function StudyPanel({ sessionId, userId, cameraRequested = false,
       const attempt = retry ? pending : { action, body: { ...commandBody(latest), ...extra } };
       if (!attempt) return;
       const expectedStatus = { finish: "completed", cancel: "cancelled" }[attempt.action];
-      if (retry && latest.status === expectedStatus) { setPending(null); if (attempt.action === "finish") onReport(sessionId); return; }
+      if (retry && latest.status === expectedStatus) { setPending(null); if (attempt.action === "finish") onReport(sessionId,{completed:true}); return; }
       setPending(attempt);
       try {
         await api(`/sessions/${sessionId}/${attempt.action}`, "POST", attempt.body);
         const confirmed = await api("/sessions/" + sessionId); accept(confirmed);
         setPending(null); onChanged?.();
-        if (attempt.action === "finish" && confirmed.status === "completed") { finishDialog.current?.close(); onReport(sessionId); return; }
+        if (attempt.action === "finish" && confirmed.status === "completed") { finishDialog.current?.close(); onReport(sessionId,{completed:true}); return; }
         await refresh(); setMessage("");
       } catch (e) { if (e.status && e.status < 500) setPending(null); throw e; }
     });
@@ -90,6 +90,30 @@ export default function StudyPanel({ sessionId, userId, cameraRequested = false,
     catch (e) { if (alive() && e.name !== "AbortError") { setMessage(e.message); if (e.status === 409) await refresh(); } throw e; }
     finally { lock.current = false; if (alive()) setBusy(false); }
   }
+  const leaveAttempt=useRef(null), leaveHandler=useRef(null);
+  leaveHandler.current=async()=>{
+    if(!sessionId)return;
+    if(lock.current || pending)throw new Error("Phiên đang xử lý thao tác. Hãy chờ xác nhận trước khi rời màn học.");
+    lock.current=true;setBusy(true);stopCamera();
+    try{
+      let s=await api("/sessions/"+sessionId);accept(s);
+      if(s.status!=="running"){leaveAttempt.current=null;return;}
+      const body=leaveAttempt.current||commandBody(s);leaveAttempt.current=body;
+      try{
+        const paused=await api(`/sessions/${sessionId}/pause`,"POST",body);
+        accept(paused);leaveAttempt.current=null;
+      }catch(error){
+        if(error.status && error.status<500)leaveAttempt.current=null;
+        // A lost successful response must not keep the user trapped or create
+        // another lifecycle event. Read before an explicit retry.
+        try{s=await api("/sessions/"+sessionId);accept(s);}catch{throw new Error("Chưa xác nhận được phiên đã tạm dừng. Kiểm tra kết nối rồi thử rời màn học lại.");}
+        if(s.status==="running")throw new Error("Chưa tạm dừng được phiên. Bạn vẫn ở màn học; kiểm tra kết nối rồi thử lại.");
+        leaveAttempt.current=null;
+      }
+      onChanged?.();
+    }finally{lock.current=false;if(alive())setBusy(false);}
+  };
+  useEffect(()=>{registerLeave?.(()=>leaveHandler.current());return()=>registerLeave?.(null);},[registerLeave]);
   const tracking = useInteractionTracking({ sessionId, snapshot });
   const terminal = snapshot && ["completed", "cancelled"].includes(snapshot.status);
   const remaining = snapshot ? studyRemaining(snapshot, received, now) : 0, rest = snapshot ? breakRemaining(snapshot, received, now) : null;
@@ -101,7 +125,7 @@ export default function StudyPanel({ sessionId, userId, cameraRequested = false,
     {snapshot && <><div className="workspace-grid"><div className="workspace-reading"><div className="workspace-doc-tabs" role="group" aria-label="Tài liệu trong phiên">{links?.items.map(d => <div key={d.document_id} className={snapshot.document_id === d.document_id ? "active" : ""}><button aria-pressed={snapshot.document_id === d.document_id} disabled={busy || Boolean(pending) || (terminal && snapshot.document_id !== d.document_id)} onClick={() => { if (snapshot.document_id !== d.document_id) mutateDocument(`/sessions/${sessionId}/active-document/${d.document_id}`, "PUT").catch(() => {}); }}><Icon name="pdf" size={16}/><span>{names[d.document_id]?.filename || "Đang tải tên PDF…"}</span></button><DocumentMenu name={names[d.document_id]?.filename || "PDF"}><a href={`/api/v1/documents/${d.document_id}/file`} target="_blank" rel="noreferrer"><ExternalLink size={16}/>Mở tab riêng</a>{!terminal && <button disabled={busy || Boolean(pending)} onClick={() => setRemoveId(d.document_id)}><Trash2 size={16}/>Gỡ khỏi phiên</button>}</DocumentMenu></div>)}{!terminal && <button disabled={busy || Boolean(pending)} onClick={() => setAddDocuments(v => !v)} aria-expanded={addDocuments}><Icon name="plus" size={16}/>Thêm PDF</button>}</div>
       {removeId && <RemoveDocumentDialog name={names[removeId]?.filename || "Tài liệu PDF"} onClose={() => setRemoveId(null)} onRemove={() => mutateDocument(`/sessions/${sessionId}/documents/${removeId}`, "DELETE")}/>}
       {addDocuments && !terminal && <AddDocumentsDialog sessionId={sessionId} onClose={() => { setAddDocuments(false); run(refresh); }} onUpdated={refresh}/>}
-      <div className="workspace-pdf-stage">{snapshot.document_id ? <PdfViewer key={snapshot.document_id} documentId={snapshot.document_id} sessionId={snapshot.id} pageCount={names[snapshot.document_id]?.page_count} readOnly={terminal} name={names[snapshot.document_id]?.filename}/> : <div className="workspace-pdf-empty"><Icon name="book" size={45}/><h3>Không gian cho mục tiêu của bạn</h3><p>Học không PDF hoặc thêm tài liệu từ thư viện.</p>{!terminal && <button onClick={() => setAddDocuments(true)}><Icon name="plus"/>Thêm tài liệu</button>}</div>}
+      <div className="workspace-pdf-stage"><PdfTabs sessionId={snapshot.id} items={links?.items||[]} activeId={snapshot.document_id} names={names} readOnly={terminal}/>{!snapshot.document_id && <div className="workspace-pdf-empty"><Icon name="book" size={45}/><h3>Không gian cho mục tiêu của bạn</h3><p>Học không PDF hoặc thêm tài liệu từ thư viện.</p>{!terminal && <button onClick={() => setAddDocuments(true)}><Icon name="plus"/>Thêm tài liệu</button>}</div>}
       {snapshot.status === "paused" && <div className="paused-overlay"><div><span className="pause-emblem">Ⅱ</span><h3>Phiên đang tạm dừng</h3><p>Nội dung và thời gian học được giữ nguyên.</p><button className="primary" disabled={busy || Boolean(pending)} onClick={() => command("resume")}><Icon name="play"/>Tiếp tục học</button></div></div>}</div>
       <p className="workspace-tracking" aria-label="Trạng thái thu tương tác">{tracking.message} PDF hoặc tab riêng không được quan sát đầy đủ.</p>
     </div><aside className="workspace-sidebar"><article className="fs-card workspace-timer"><p className="timer-label">{snapshot.status === "break" ? "THỜI GIAN NGHỈ" : "THỜI GIAN CÒN LẠI"}</p><div className="workspace-clock"><strong aria-label={snapshot.status === "break" ? "Thời gian nghỉ còn lại" : "Thời gian học còn lại"}>{snapshot.status === "break" ? rest === null ? "— : —" : timerText(rest) : timerText(remaining)}</strong><small>Phiên {Math.round(snapshot.planned_duration_ms / 60000)} phút</small></div><progress max={snapshot.status === "break" ? snapshot.break_duration_ms || 1 : snapshot.planned_duration_ms} value={snapshot.status === "break" ? rest || 0 : remaining} aria-label={snapshot.status === "break" ? "Tiến độ nghỉ" : "Thời gian học còn lại"}/>
@@ -111,7 +135,7 @@ export default function StudyPanel({ sessionId, userId, cameraRequested = false,
       <small className="workspace-elapsed">Đã học <span aria-label="Thời gian học">{clock(elapsed(snapshot, received, now))}</span> · Tạm dừng {clock(snapshot.paused_ms)} · Nghỉ {clock(snapshot.break_ms)}</small>
       {pending && <div className="command-uncertain" role="alert"><p>Chưa xác nhận kết quả. Giữ trạng thái cuối đã biết; thử lại dùng đúng mã lệnh cũ.</p><button disabled={busy} onClick={() => command(pending.action, true)}>Thử lại: {actionNames[pending.action]}</button></div>}
       {terminal && <p>Phiên đã kết thúc. PDF được giữ ở chế độ chỉ xem.</p>}</article>
-      {cameraRequested && snapshot.status === "running" && <p className="camera-request-note">Bạn đã chọn dùng camera. Bấm Bật webcam bên dưới khi sẵn sàng cấp quyền.</p>}<WebcamSupport key={snapshot.id} api={api} snapshot={snapshot} onSnapshot={accept}/><article className="workspace-goal"><Icon name="target" size={25}/><div><h3>Mục tiêu phiên học</h3><p>{snapshot.goal}</p></div></article><div className="workspace-secondary"><button onClick={onSessions}>Danh sách phiên</button><button disabled={busy} onClick={() => onReport(snapshot.id)}>Xem báo cáo phiên</button>{!terminal && <button disabled={busy || Boolean(pending)} onClick={() => { if (window.confirm("Hủy phiên học này? PDF trong thư viện vẫn được giữ.")) command("cancel"); }}>Hủy phiên</button>}{snapshot.evaluation_id && <button disabled={busy} onClick={() => onEvaluation({ evaluationId: snapshot.evaluation_id, sessionId: snapshot.id, openSurvey: snapshot.status === "completed" })}>{snapshot.status === "completed" ? "Điền / xem khảo sát sau phiên" : "Về buổi đánh giá"}</button>}</div></aside></div>
+      {cameraRequested && snapshot.status === "running" && <p className="camera-request-note">Bạn đã chọn dùng camera. Bấm Bật webcam bên dưới khi sẵn sàng cấp quyền.</p>}<WebcamSupport key={snapshot.id} userId={userId} api={api} snapshot={snapshot} onSnapshot={accept}/><article className="workspace-goal"><Icon name="target" size={25}/><div><h3>Mục tiêu phiên học</h3><p>{snapshot.goal}</p></div></article><div className="workspace-secondary"><button onClick={onSessions}>Danh sách phiên</button><button disabled={busy} onClick={() => onReport(snapshot.id)}>Xem báo cáo phiên</button>{!terminal && <button disabled={busy || Boolean(pending)} onClick={() => { if (window.confirm("Hủy phiên học này? PDF trong thư viện vẫn được giữ.")) command("cancel"); }}>Hủy phiên</button>}{snapshot.evaluation_id && <button disabled={busy} onClick={() => onEvaluation({ evaluationId: snapshot.evaluation_id, sessionId: snapshot.id, openSurvey: snapshot.status === "completed" })}>{snapshot.status === "completed" ? "Điền / xem khảo sát sau phiên" : "Về buổi đánh giá"}</button>}</div></aside></div>
     <dialog ref={breakDialog} className="study-dialog" aria-labelledby="break-heading" onKeyDown={dialogFocus} onCancel={() => breakTrigger.current?.focus()}><h2 id="break-heading">Nghỉ một chút</h2><p>Chọn thời lượng nghỉ. Phiên chỉ tiếp tục khi bạn chủ động chọn Tiếp tục học.</p><form onSubmit={e => { e.preventDefault(); breakDialog.current.close(); command("break", false, { duration_ms: Number(breakMinutes) * 60000 }); }}><label>Thời lượng nghỉ (phút)<input type="number" min="1" max="1440" step="1" required value={breakMinutes} onChange={e => setBreakMinutes(e.target.value)} autoFocus/></label><small>Mặc định backend: 5 phút. Cho phép từ 1 đến 1440 phút.</small><div className="dialog-actions"><button type="button" onClick={() => { breakDialog.current.close(); breakTrigger.current?.focus(); }}>Quay lại</button><button className="primary">Bắt đầu nghỉ</button></div></form></dialog>
     <dialog ref={finishDialog} className="study-dialog" aria-labelledby="finish-heading" onKeyDown={dialogFocus} onCancel={() => finishTrigger.current?.focus()}><h2 id="finish-heading">Kết thúc phiên học?</h2><div className="finish-summary"><small>Mục tiêu học tập</small><strong>{snapshot.goal}</strong><small>Thời gian học thực tế hiện tại</small><strong>{clock(elapsed(snapshot, received, now))}</strong></div><p>Phiên đã kết thúc sẽ không tiếp tục ghi thời gian. Tài liệu vẫn được giữ.</p><div className="dialog-actions"><button autoFocus onClick={() => { finishDialog.current.close(); finishTrigger.current?.focus(); }}>Quay lại</button><button className="primary" disabled={busy || Boolean(pending)} onClick={() => { finishDialog.current.close(); command("finish"); }}>Kết thúc và xem báo cáo</button></div></dialog>
     </>}
