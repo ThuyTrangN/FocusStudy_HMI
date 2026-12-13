@@ -27,10 +27,11 @@ function Page({ pdf, number, width, height, visible, onError }) {
   </div>;
 }
 
-export default function PdfPages({ url, target, onPage, onError, zoom = 100, fit = true, onScale, onLoaded }) {
+export default function PdfPages({ url, target, onPage, onError, zoom = 100, fit = true, onScale, onLoaded, active = true }) {
   const [pdf, setPdf] = useState(null), [sizes, setSizes] = useState([]);
   const [available, setAvailable] = useState(600), [baseWidth, setBaseWidth] = useState(595), [nearby, setNearby] = useState(new Set());
   const container = useRef(null), callback = useRef(onPage), failure = useRef(onError);
+  const horizontal = useRef(0);
   const restored = useRef(false), previousTarget = useRef(null), lastPage = useRef(1), fraction = useRef(0), scaleCallback = useRef(onScale), loadedCallback = useRef(onLoaded);
   scaleCallback.current = onScale; loadedCallback.current = onLoaded;
   const width = fit ? available : baseWidth * (4 / 3) * zoom / 100;
@@ -52,12 +53,12 @@ export default function PdfPages({ url, target, onPage, onError, zoom = 100, fit
     return () => { disposed = true; task.destroy(); };
   }, [url]);
   useEffect(() => {
-    const observer = new ResizeObserver(entries => setAvailable(Math.max(100, entries[0].contentRect.width - 32)));
+    const observer = new ResizeObserver(entries => { const width=entries[0].contentRect.width; if(active && width>0) setAvailable(Math.max(100,width-32)); });
     observer.observe(container.current);
     return () => observer.disconnect();
-  }, []);
+  }, [active]);
   useLayoutEffect(() => {
-    if (!pdf || !target) return;
+    if (!active || !pdf || !target) return;
     // Resize may clean up effects before the old delayed restore finishes.
     // Restore synchronously after layout and keep the page the user actually read,
     // rather than jumping back to the original target on each width change.
@@ -71,14 +72,16 @@ export default function PdfPages({ url, target, onPage, onError, zoom = 100, fit
     // offsetTop can be relative to the workspace, not this scroll container.
     const padding = parseFloat(getComputedStyle(box).paddingTop) || 0;
     box.scrollTop += node.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientTop - padding + offsetFraction * node.getBoundingClientRect().height;
+    box.scrollLeft = horizontal.current;
     lastPage.current = page;
     restored.current = true;
     scaleCallback.current?.(Math.max(25, Math.min(400, Math.round(width / baseWidth * 75))));
     report();
-  }, [pdf, sizes, target, width]);
+  }, [pdf, sizes, target, width, active]);
   function report() {
     const box = container.current;
-    if (!box || !restored.current) return;
+    if (!active || !box || !restored.current || !box.getClientRects().length) return;
+    horizontal.current=box.scrollLeft;
     const rect = box.getBoundingClientRect();
     let best = 1, max = -1;
     for (const node of box.querySelectorAll("[data-page]")) {
@@ -88,19 +91,21 @@ export default function PdfPages({ url, target, onPage, onError, zoom = 100, fit
     }
     lastPage.current = best;
     const selected = box.querySelector(`[data-page="${best}"]`);
-    if (selected) { const r = selected.getBoundingClientRect(); const padding = parseFloat(getComputedStyle(box).paddingTop) || 0; fraction.current = Math.max(0, Math.min(.95, (rect.top + box.clientTop + padding - r.top) / r.height)); }
+    if (selected) { const r = selected.getBoundingClientRect(); const padding = parseFloat(getComputedStyle(box).paddingTop) || 0; fraction.current = Math.max(-1, Math.min(.95, (rect.top + box.clientTop + padding - r.top) / r.height)); }
     callback.current(best);
   }
   useEffect(() => {
-    if (!pdf) return;
+    if (!pdf || !active) return;
+    let disposed=false;
     const observer = new IntersectionObserver(entries => setNearby(old => {
+      if(disposed)return old;
       const next = new Set(old);
       for (const entry of entries) { const n = Number(entry.target.dataset.page); entry.isIntersecting ? next.add(n) : next.delete(n); }
       return next;
     }), { root: container.current, rootMargin: "800px" });
     container.current.querySelectorAll("[data-page]").forEach(node => observer.observe(node));
-    return () => observer.disconnect();
-  }, [pdf, sizes]);
+    return () => { disposed=true; observer.disconnect(); };
+  }, [pdf, sizes, active]);
   return <div className="pdf-scroll" ref={container} onScroll={report} tabIndex={0} role="region" aria-label="Nội dung PDF cuộn để chuyển trang">
     {!pdf ? <p role="status">Đang hiển thị PDF…</p> : sizes.map((ratio, i) => <Page key={i} pdf={pdf} number={i + 1} width={width} height={width * ratio} visible={nearby.has(i + 1)} onError={failure.current} />)}
   </div>;

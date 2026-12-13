@@ -107,3 +107,5 @@
 @media(max-width:700px) { .library-file-list > li { padding:13px; gap:10px; flex-wrap:wrap; } .library-file-copy { flex-basis:calc(100% - 65px); } .open-library-document { margin-left:53px; } .library-file-list .document-menu { margin-left:auto; } .upload-queue-list li { flex-wrap:wrap; } .upload-row-actions { margin-left:53px; } .document-picker-row { gap:8px; } .document-picker-row .pdf-file-symbol { width:32px; height:40px; } .document-picker-row > small { max-width:70px; font-size:.65rem; } .document-modal { padding:18px; } .document-modal-heading h2 { font-size:1.12rem; } .document-search { gap:5px; padding-left:9px; } .pdf-drop-zone { padding:18px 12px; gap:10px; } .pdf-drop-zone strong { font-size:.8rem; } .pdf-drop-zone small { font-size:.71rem; } }
 
 .library-pagination{display:flex;align-items:center;justify-content:center;gap:16px;flex-wrap:wrap;margin:24px 0}.library-pagination span{color:var(--fs-muted,#536969);font-size:14px}
+
+.pdf-viewer-v3[hidden]{display:none!important}
