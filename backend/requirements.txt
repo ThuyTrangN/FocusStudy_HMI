@@ -6,3 +6,4 @@ alembic==1.15.2
 python-multipart==0.0.20
 pypdf==7.1.0
 Pillow==12.3.0
+openpyxl==3.1.5

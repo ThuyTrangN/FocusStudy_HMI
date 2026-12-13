@@ -5,7 +5,8 @@ from sqlalchemy.orm import Session
 from ...core.database import get_db
 from ...core.dependencies import require_admin
 from .schemas import AdminFilters, AdminListFilters, AdminEvaluation, AdminEvaluationPage, AdminSummary, AdminEvaluationDetail, AdminExportFilters
-from . import admin_service, service
+from . import admin_service, service, admin_views
+from .admin_queries import EvaluationQuery, EvaluationNumberedPage, FeedbackQuery, FeedbackPage, ExportQuery, PreviewQuery, ExportPreview
 
 router = APIRouter(tags=["admin-evaluation"], dependencies=[Depends(require_admin)])
 Database = Annotated[Session, Depends(get_db)]
@@ -16,10 +17,10 @@ def private(response):
     response.headers["Cache-Control"] = "private, no-store"
 
 
-@router.get("/admin/evaluations", response_model=AdminEvaluationPage)
-def listing(db: Database, response: Response, filters: Annotated[AdminListFilters, Query()]):
+@router.get("/admin/evaluations", response_model=AdminEvaluationPage | EvaluationNumberedPage)
+def listing(db: Database, response: Response, filters: Annotated[EvaluationQuery, Query()]):
     private(response)
-    return admin_service.listing(db, AdminFilters(**filters.model_dump(exclude={"cursor", "limit"})), filters.cursor, filters.limit)
+    return admin_views.listing(db, filters)
 
 
 @router.get("/admin/evaluations/summary", response_model=AdminSummary)
@@ -29,14 +30,42 @@ def summary(db: Database, response: Response, filters: Filters):
 
 
 @router.get("/admin/evaluations/export.csv")
-def export(db: Database, filters: Annotated[AdminExportFilters, Query()]):
-    from . import selected_export
-    base = AdminFilters(**filters.model_dump(exclude={"groups"}))
-    content = (admin_service.export_csv(db, base) if filters.groups is None
-               else selected_export.export_csv(db, base, filters.groups))
+def export(db: Database, filters: Annotated[ExportQuery, Query()]):
+    content, *_ = admin_views.export_content(db, filters)
     return Response(content, media_type="text/csv; charset=utf-8",
                     headers={"Cache-Control":"private, no-store", "X-Content-Type-Options":"nosniff",
                              "Content-Disposition":'attachment; filename="focusstudy-evaluations.csv"'})
+
+
+@router.get("/admin/feedback", response_model=FeedbackPage)
+def feedback_listing(db: Database, response: Response, filters: Annotated[FeedbackQuery, Query()]):
+    private(response)
+    return admin_views.feedback_listing(db, filters)
+
+
+@router.get("/admin/evaluations/export-preview", response_model=ExportPreview)
+def export_preview(db: Database, response: Response, filters: Annotated[PreviewQuery, Query()]):
+    private(response)
+    return admin_views.export_preview(db, filters)
+
+
+from .admin_queries import ReadableResultsQuery
+
+
+@router.get("/admin/evaluations/results")
+def readable_results(db: Database, response: Response, filters: Annotated[ReadableResultsQuery, Query()]):
+    from . import human_results
+    private(response)
+    return human_results.build(db, filters)
+
+
+@router.get("/admin/evaluations/export.xlsx")
+def readable_excel(db: Database, filters: Annotated[ReadableResultsQuery, Query()]):
+    from . import human_results
+    data = human_results.build(db, filters)
+    return Response(human_results.excel(data), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+                 "Content-Disposition": 'attachment; filename="focusstudy-ket-qua.xlsx"'})
 
 
 @router.get("/admin/evaluations/{eid}", response_model=AdminEvaluationDetail)
