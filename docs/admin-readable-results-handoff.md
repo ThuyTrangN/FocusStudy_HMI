@@ -61,17 +61,14 @@ To use on an existing preview, restart
 only its backend after installing backend/requirements.txt. The usual persistent
 demo admin remains ui.admin.demo@example.test in the pinned UI preview database.
 
-Verified results:
-- 356 backend tests passed, 1 skipped; after final date/condition formatting, all
-  6 focused readable-results tests passed again.
-- 22 frontend unit tests passed; Vite build passed with existing bundle/Lucide warnings.
-- 9/9 admin browser tests passed in one final run, including actual XLSX download
-  and reading workbook sheets with openpyxl, charts, individual records, mobile,
-  CSV regression, role loss and stale preview errors.
-- Screenshots: data/ui-v7-image07/screenshots/09-readable-summary.png and
-  10-readable-mobile.png. Checked desktop and mobile layout (no horizontal overflow).
-- Canonical preview 8001/8083 restarted using .venv-vision/Scripts/python.exe;
-  openpyxl installed into that venv. Do not invoke its base _python311 executable
-  directly: it does not use the venv's SQLAlchemy/vision dependencies.
-- Fixed demo admin login, results API and XLSX download verified through port8083
-  (HTTP200). Same pinned DB and user/demo accounts preserved, no migration required.
+Verified on 13 December 2026 before publishing the feature branch:
+- 359 backend tests passed, 1 skipped; 9 focused Excel tests passed.
+- 22 frontend unit tests passed; production build passed (existing bundle warnings).
+- 9 admin browser tests and 31 integration regression tests passed.
+- Actual pinned demo preview export: 4 evaluations, 7 current valid survey responses;
+  workbook opens on Tong quan ket qua (Vietnamese title), instructions last.
+- Preview backend restarted with .venv-vision; persistent database preserved.
+- New work is split into backend admin/results, admin UI, settings/help,
+  independent PDF readers, application navigation, and demo/test support commits.
+- Existing nine local feature commits are also included in the branch; main is
+  not rewritten. Test databases, uploaded documents and build outputs are excluded.
