@@ -13,7 +13,7 @@
 - `DELETE /api/v1/auth/me/avatar`: 204; repeated delete is safe.
 - `POST /api/v1/auth/me/password`: JSON `current_password`, `new_password`,
   `confirm_password`. Confirmation means repeat the NEW password before saving.
-  New password must be different, 8–128 characters, containing letters and digits.
+  New password must be different, 4–32 characters.
   Existing registration policy is unchanged; settings enforces the new-password
   rule. FE should display this rule on the change-password form.
   Returns 204, keeps this login session, revokes all other sessions. Existing

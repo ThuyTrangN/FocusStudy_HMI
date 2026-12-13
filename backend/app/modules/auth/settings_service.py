@@ -30,8 +30,8 @@ def change_password(body, user, auth_session, db):
     password = body.new_password.get_secret_value()
     if password != body.confirm_password.get_secret_value():
         raise AppError('PASSWORD_CONFIRMATION_MISMATCH', 'Mật khẩu xác nhận không khớp.', 422)
-    if not 8 <= len(password) <= 128 or not any(c.isalpha() for c in password) or not any(c.isdigit() for c in password):
-        raise AppError('WEAK_PASSWORD', 'Mật khẩu mới phải có 8–128 ký tự, bao gồm chữ và số.', 422)
+    if not 4 <= len(password) <= 32:
+        raise AppError('WEAK_PASSWORD', 'Mật khẩu mới phải có 4–32 ký tự.', 422)
     if verify_password(password, user.password_hash):
         raise AppError('PASSWORD_UNCHANGED', 'Mật khẩu mới phải khác mật khẩu hiện tại.', 422)
     user.password_hash = hash_password(password)

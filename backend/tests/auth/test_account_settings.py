@@ -37,8 +37,8 @@ def test_password_confirm_and_revokes_other_sessions(client):
 @pytest.mark.parametrize('override,code,status',[
     ({'current_password':'wrong'},'CURRENT_PASSWORD_INCORRECT',400),
     ({'confirm_password':'different'},'PASSWORD_CONFIRMATION_MISMATCH',422),
-    ({'new_password':'short1','confirm_password':'short1'},'WEAK_PASSWORD',422),
-    ({'new_password':'abcdefgh','confirm_password':'abcdefgh'},'WEAK_PASSWORD',422),
+    ({'new_password':'abc','confirm_password':'abc'},'WEAK_PASSWORD',422),
+    ({'new_password':'x'*33,'confirm_password':'x'*33},'WEAK_PASSWORD',422),
     ({'new_password':'Oldpass123','confirm_password':'Oldpass123'},'PASSWORD_UNCHANGED',422),
 ])
 def test_bad_password_no_mutation(client,override,code,status):
@@ -87,3 +87,11 @@ def test_settings_auth_csrf_and_extra_fields(client):
     assert client.post('/api/v1/auth/me/password',json=change()).status_code==403
     assert client.put('/api/v1/auth/me/avatar',files={'file':('x.png',image_bytes(),'image/png')}).status_code==403
     assert client.delete('/api/v1/auth/me/avatar').status_code==403
+
+@pytest.mark.parametrize('password', ['1234', 'abcd', 'x' * 32])
+def test_password_accepts_four_to_32_characters_without_composition_rule(client,password):
+    login(client)
+    response=client.post('/api/v1/auth/me/password',json={**change(),'new_password':password,'confirm_password':password})
+    assert response.status_code==204,response.text
+    assert client.get('/api/v1/auth/me').status_code==200
+    login(client,False,password=password)
