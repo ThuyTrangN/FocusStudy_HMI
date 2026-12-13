@@ -76,7 +76,7 @@ def test_legacy_upgrade_keeps_pdf_surveys_and_history(ctx,predecessor):
     assert data_snapshot(ctx["path"])==before
     with sqlite3.connect(ctx["path"]) as db:
         assert not db.execute("PRAGMA foreign_key_check").fetchall()
-        assert db.execute("SELECT version_num FROM alembic_version").fetchone()[0]=="20261212_04"
+        assert db.execute("SELECT version_num FROM alembic_version").fetchone()[0]=="20261213_01"
 
 
 def test_three_features_integrated_and_csv_matches_fixture(ctx):
