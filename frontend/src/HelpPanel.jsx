@@ -1,0 +1,8 @@
+import React,{useState} from 'react';
+import {Icon} from './Brand';
+import {helpTopics,faqs,normalizeSearch} from './helpContent';
+export default function HelpPanel({onNavigate}){
+ const [query,setQuery]=useState(''),[topic,setTopic]=useState('');const q=normalizeSearch(query);
+ const topics=helpTopics.filter(t=>normalizeSearch(t.title+' '+t.text).includes(q));const questions=faqs.filter(f=>normalizeSearch(f.join(' ')).includes(q));
+ return <section className="help-page"><div className="fs-page-heading"><div><h1>Trợ giúp</h1><p>Hướng dẫn sử dụng, câu hỏi thường gặp và hỗ trợ chung.</p></div></div><div className="help-search"><Icon name="search"/><input aria-label="Tìm kiếm hướng dẫn hoặc câu hỏi" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Tìm kiếm hướng dẫn hoặc câu hỏi…"/>{query&&<button onClick={()=>setQuery('')}>Xóa tìm kiếm</button>}</div>{!topics.length&&!questions.length?<div className="fs-card"><h2>Không tìm thấy hướng dẫn</h2><p>Thử từ khóa khác hoặc xóa tìm kiếm.</p><button onClick={()=>setQuery('')}>Xóa tìm kiếm</button></div>:<><h2>Hướng dẫn thao tác</h2><div className="help-topic-grid">{topics.map(t=><button key={t.id} aria-expanded={topic===t.id} onClick={()=>setTopic(topic===t.id?'':t.id)}><Icon name={t.icon}/><strong>{t.title}</strong><Icon name="right"/></button>)}</div>{topics.filter(t=>t.id===topic).map(t=><article key={t.id} className="fs-card help-guide"><h3>{t.title}</h3><p>{t.text}</p><button onClick={()=>onNavigate(t.route)}>{t.action}<Icon name="arrow"/></button></article>)}<h2>Câu hỏi thường gặp</h2><div className="help-faq">{questions.map(([title,text])=><details key={title}><summary>{title}<Icon name="down"/></summary><p>{text}</p></details>)}</div></>}</section>;
+}

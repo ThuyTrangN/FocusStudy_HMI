@@ -71,6 +71,9 @@ class StudySessionModel(Base):
     state_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    camera_history_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=lambda: datetime.now(timezone.utc))
+    break_duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    break_ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     config_version: Mapped[str] = mapped_column(String(32), nullable=False, default="1.0")
     model_versions_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
     created_at: Mapped[datetime] = mapped_column(
@@ -195,3 +198,15 @@ class ReadingPositionModel(Base):
         CheckConstraint("page_number >= 1", name="ck_reading_position_page"),
         CheckConstraint("zoom >= 25 AND zoom <= 400", name="ck_reading_position_zoom"),
     )
+
+
+class CameraIntervalModel(Base):
+    __tablename__ = "camera_intervals"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(36), ForeignKey("study_sessions.id", ondelete="CASCADE"), nullable=False, index=True)
+    stream_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    end_reason: Mapped[str | None] = mapped_column(String(32))
+    __table_args__ = (Index("uix_camera_intervals_open", "session_id", unique=True, sqlite_where=text("ended_at IS NULL")),)

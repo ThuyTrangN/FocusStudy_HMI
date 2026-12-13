@@ -1,69 +1,19 @@
-import React, { useState } from "react";
-
-export default function Questionnaire({ final, saved, submit, catalog }) {
-  const latest = final ? "sus-vi-pilot-v2" : "session-pilot-v2";
-  const [version, setVersion] = useState(saved?.questionnaire_version || latest);
-  const [exposure, setExposure] = useState(saved?.prompt_exposure || "");
-  const [promptScores, setPromptScores] = useState({ prompt_timeliness: saved?.prompt_timeliness ?? "", prompt_clarity: saved?.prompt_clarity ?? "" });
-  const v2 = version === latest;
-  const fields = final ? catalog.sus_questions.map((q, i) => [String(i), q]) : catalog.session_questions;
-  const labels = catalog.feedback_labels;
-  function send(event) {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    const scores = fields.map(([key]) => data.get(key) === "na" ? null : Number(data.get(key)));
-    const optionalText = (key) => String(data.get(key) || "").trim() || null;
-    const choices = (key) => data.getAll(key).length ? data.getAll(key) : null;
-    const body = final
-      ? { questionnaire_version: version, sus_answers: scores, comments: data.get("comments") }
-      : { questionnaire_version: version, answers: Object.fromEntries(fields.map(([k], i) => [k, scores[i]])) };
-    if (v2 && final) body.improvement_priority = choices("improvement_priority");
-    if (v2 && !final) Object.assign(body, {
-      difficulty_steps: choices("difficulty_steps"),
-      actual_experience: optionalText("actual_experience"),
-      expected_experience: optionalText("expected_experience"),
-      prompt_exposure: exposure || null,
-      prompt_timeliness: exposure === "seen" ? Number(data.get("prompt_timeliness")) : null,
-      prompt_clarity: exposure === "seen" ? Number(data.get("prompt_clarity")) : null,
-    });
-    submit(body);
-  }
-  const multi = (key) => <fieldset><legend>{labels[key]}</legend>
-    {catalog[key].map(([value, label]) => <label key={value}>
-      <input type="checkbox" name={key} value={value} defaultChecked={saved?.[key]?.includes(value) || false} /> {label}
-    </label>)}
-  </fieldset>;
-  return <form onSubmit={send}>
-    <h3>{final ? "Khảo sát cuối buổi về toàn bộ web" : "Khảo sát sau phiên"}</h3>
-    <p>Phiên bản: {version}</p>
-    {v2 ? <p role="note">Câu góp ý v2 là đề xuất để thử demo, chưa được nhóm duyệt để thu dữ liệu nghiên cứu chính thức. Có thể không trả lời góp ý; không trả lời khác với điểm thấp.</p>
-      : <p>Đang đọc/sửa đúng bản v1. <button type="button" onClick={() => { setVersion(latest); setExposure(""); }}>Chuyển sang v2 (bản đề xuất)</button></p>}
-    <p>{final ? "1 = hoàn toàn không đồng ý, 5 = hoàn toàn đồng ý." : "1 = rất thấp, 5 = rất cao."}</p>
-    {fields.map(([key, question], i) => <p key={key}><label>{question}{" "}
-      <select required name={key} defaultValue={final ? (saved?.sus_answers[i] ?? "") : (saved?.answers[key] ?? (saved && key === "helpfulness" ? "na" : ""))}>
-        <option value="">Chọn mức</option>
-        {[1,2,3,4,5].map(n => <option key={n}>{n}</option>)}
-        {key === "helpfulness" && <option value="na">Chưa đủ trải nghiệm lời nhắc</option>}
-      </select></label></p>)}
-    {final && <label>Nhận xét (tùy chọn) <textarea name="comments" maxLength={2000} defaultValue={saved?.comments || ""} /></label>}
-    {v2 && final && multi("improvement_priority")}
-    {v2 && !final && <>
-      {multi("difficulty_steps")}
-      {["actual_experience", "expected_experience"].map(key => <label key={key}>{labels[key]} (tùy chọn, tối đa 2.000 ký tự)
-        <textarea name={key} maxLength={2000} defaultValue={saved?.[key] || ""} />
-      </label>)}
-      <label>{labels.prompt_exposure}
-        <select name="prompt_exposure" value={exposure} onChange={e => { setExposure(e.target.value); setPromptScores({ prompt_timeliness: "", prompt_clarity: "" }); }}>
-          <option value="">Không trả lời</option>
-          {catalog.prompt_exposure.map(([value,label]) => <option key={value} value={value}>{label}</option>)}
-        </select>
-      </label>
-      {exposure === "seen" && ["prompt_timeliness", "prompt_clarity"].map(key => <label key={key}>{labels[key]}
-        <select required name={key} value={promptScores[key]} onChange={e => setPromptScores(old => ({ ...old, [key]: e.target.value }))}>
-          <option value="">Chọn mức</option>{[1,2,3,4,5].map(n => <option key={n}>{n}</option>)}
-        </select>
-      </label>)}
-    </>}
-    <button>Lưu câu trả lời</button>
-  </form>;
+import React from "react";
+import {Save} from "lucide-react";
+import {SESSION_V2,SUS_DEFAULT} from "./evaluationUi";
+const endpoints={annoyance:["Không phiền","Rất phiền"],helpfulness:["Không hữu ích","Rất hữu ích"],control:["Rất thấp","Rất cao"],self_reported_focus:["Rất thấp","Rất cao"],prompt_timeliness:["Không đúng lúc","Rất đúng lúc"],prompt_clarity:["Không rõ ràng","Rất rõ ràng"]};
+function Scale({name,label,value,onChange,error,disabled,final,helpfulness,index}){
+ const bounds=final?["Hoàn toàn không đồng ý","Hoàn toàn đồng ý"]:endpoints[name]||["Rất thấp","Rất cao"];
+ return <fieldset className={`survey-scale ${error?"has-error":""}`} disabled={disabled} aria-describedby={error?name+"-error":undefined}><legend>{index!=null&&<span className="survey-question-index">{index+1}</span>}{label}</legend><div className="survey-scale-options"><span>{bounds[0]}</span><div>{[1,2,3,4,5].map(n=><label key={n}><span>{n}</span><input type="radio" name={name} value={n} checked={value===n} onChange={()=>onChange(n)} aria-label={`${label} — ${n}`} /></label>)}</div><span>{bounds[1]}</span></div>{helpfulness&&<label className="survey-na"><input type="radio" name={name} checked={value===null} onChange={()=>onChange(null)} value="na"/>Chưa đủ trải nghiệm để đánh giá hữu ích</label>}{error&&<p id={name+"-error"} role="alert">{error}</p>}</fieldset>;
+}
+export default function Questionnaire({final,body,onChange,submit,catalog,errors={},disabled=false,readOnly=false,busy=false}){
+ const version=body.questionnaire_version,v2=version===(final?SUS_DEFAULT:SESSION_V2),labels=catalog.feedback_labels;
+ const set=(key,value)=>onChange({...body,[key]:value});
+ function multi(key){const values=body[key]||[];return <fieldset className="survey-multi" disabled={disabled||readOnly}><legend>{labels[key]}</legend>{(catalog[key]||[]).map(([value,label])=><label key={value}><input type="checkbox" checked={values.includes(value)} disabled={!values.includes(value)&&values.length>=3} onChange={e=>set(key,e.target.checked?[...values,value]:values.filter(v=>v!==value))}/>{label}</label>)}{errors[key]&&<p role="alert">{errors[key]}</p>}</fieldset>;}
+ return <form className={`questionnaire-v6 ${readOnly?"survey-readonly":""}`} noValidate onSubmit={e=>{e.preventDefault();submit();}}><div className="survey-version">Phiên bản: <strong>{version}</strong>{readOnly&&<span>Đã lưu · Chế độ xem</span>}</div>{v2&&catalog.status==="proposal_not_approved_for_research"&&<p className="evaluation-note">Các câu góp ý v2 là đề xuất thử demo, chưa được nhóm duyệt để thu dữ liệu nghiên cứu chính thức. Góp ý là tùy chọn.</p>}{!v2&&<p className="evaluation-note">Đang xem đúng phiên bản đã lưu. Không chuyển câu trả lời cũ sang v2.</p>}
+ <div className="survey-core">{(final?catalog.sus_questions.map((q,i)=>["sus_"+i,q]):catalog.session_questions).map(([key,question],i)=><Scale key={key} name={key} label={question} index={i} value={final?body.sus_answers[i]:body.answers[key]} onChange={value=>final?set("sus_answers",body.sus_answers.map((v,n)=>n===i?value:v)):set("answers",{...body.answers,[key]:value})} error={errors[key]} disabled={disabled||readOnly} final={final} helpfulness={key==="helpfulness"}/>)}</div>
+ {v2&&!final&&<section className="survey-feedback"><h2>Ý kiến bổ sung <small>(tùy chọn)</small></h2>{multi("difficulty_steps")}<div className="survey-text-grid">{["actual_experience","expected_experience"].map(key=><label key={key}>{labels[key]}<textarea maxLength={2000} value={body[key]||""} readOnly={readOnly} disabled={disabled} onChange={e=>set(key,e.target.value)} placeholder="Chia sẻ trải nghiệm của bạn…"/><small>Tối đa 2.000 ký tự</small></label>)}</div><label className="survey-exposure">{labels.prompt_exposure}<select value={body.prompt_exposure||""} disabled={disabled||readOnly} onChange={e=>onChange({...body,prompt_exposure:e.target.value||null,prompt_timeliness:null,prompt_clarity:null})}><option value="">Không trả lời</option>{catalog.prompt_exposure.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>{body.prompt_exposure==="seen"&&["prompt_timeliness","prompt_clarity"].map(key=><Scale key={key} name={key} label={labels[key]} value={body[key]} onChange={value=>set(key,value)} error={errors[key]} disabled={disabled||readOnly}/>)}</section>}
+ {final&&<section className="survey-feedback"><label>Nhận xét (tùy chọn)<textarea maxLength={2000} value={body.comments||""} readOnly={readOnly} disabled={disabled} onChange={e=>set("comments",e.target.value)} placeholder="Cảm nhận hoặc góp ý khác về hệ thống…"/></label>{v2&&multi("improvement_priority")}</section>}
+ {!readOnly&&<footer className="survey-submit"><button type="submit" className="primary" disabled={disabled}><Save size={17}/>{busy?"Đang lưu…":"Lưu câu trả lời"}</button></footer>}
+ </form>;
 }

@@ -1,180 +1,20 @@
-import React, { useEffect, useRef, useState } from "react";
-import { useApiScope } from "./useApiScope";
-export default function DocumentsPanel({
-  onAttach,
-  linkedIds = [],
-  disabled = false,
-}) {
-  const { api, alive } = useApiScope();
-  const lock = useRef(false),
-    sequence = useRef(0);
-  const [items, setItems] = useState([]),
-    [query, setQuery] = useState(""),
-    [cursor, setCursor] = useState(null),
-    [message, setMessage] = useState(""),
-    [busy, setBusy] = useState(false),
-    [retry, setRetry] = useState(null);
-  async function load(next = null) {
-    const token = ++sequence.current;
-    const page = await api(
-      "/documents?limit=20&query=" +
-        encodeURIComponent(query) +
-        (next ? "&cursor=" + encodeURIComponent(next) : ""),
-    );
-    if (token !== sequence.current) return;
-    setItems((old) =>
-      next
-        ? [...old, ...page.items.filter((x) => !old.some((y) => y.id === x.id))]
-        : page.items,
-    );
-    setCursor(page.next_cursor);
-  }
-  async function run(fn) {
-    if (lock.current) return;
-    lock.current = true;
-    setBusy(true);
-    setMessage("");
-    try {
-      await fn();
-    } catch (e) {
-      if (alive() && e.name !== "AbortError") setMessage(e.message);
-    } finally {
-      lock.current = false;
-      if (alive()) setBusy(false);
-    }
-  }
+import React, { useEffect, useState } from "react";
+import { Upload, Search, BookOpen, ExternalLink, Trash2, CalendarDays, Layers } from "lucide-react";
+import { useDocumentList } from "./useDocumentList";
+import { Modal, DocumentMenu, PdfSymbol, fileSize, uploadedDate } from "./DocumentUi";
+import { DeleteDocumentDialog } from "./DocumentDialogs";
+import PdfUploadQueue from "./PdfUploadQueue";
+import PdfViewer from "./PdfViewer";
+
+export default function DocumentsPanel() {
+  const list = useDocumentList({ paged: true }); const [draft, setDraft] = useState(""), [upload, setUpload] = useState(false), [view, setView] = useState(null), [deleting, setDeleting] = useState(null), [message, setMessage] = useState("");
   useEffect(() => {
-    run(() => load());
-  }, []);
-  async function attach(doc) {
-    try {
-      await onAttach(doc);
-      if (!alive()) return;
-      setRetry(null);
-      setMessage("Đã gắn tài liệu vào phiên. Chọn Đọc để mở.");
-    } catch (e) {
-      if (alive()) {
-        setRetry(doc);
-        setMessage(
-          "PDF vẫn được giữ trong thư viện. Gắn vào phiên chưa thành công: " +
-            e.message,
-        );
-      }
-    }
-  }
-  async function upload(e) {
-    e.preventDefault();
-    const data = new FormData(e.currentTarget),
-      form = e.currentTarget;
-    await run(async () => {
-      const doc = await api("/documents", "POST", data);
-      if (!alive()) return;
-      setItems((old) => [doc, ...old.filter((x) => x.id !== doc.id)]);
-      form.reset();
-      setMessage("Đã lưu PDF trong thư viện.");
-      if (onAttach) await attach(doc);
-    });
-  }
-  async function remove(doc) {
-    await run(async () => {
-      const usage = await api("/documents/" + doc.id + "/usage");
-      if (
-        !window.confirm(
-          `Xóa “${doc.filename}” khỏi thư viện? Tại thời điểm kiểm tra, có ${usage.session_count} phiên dùng tài liệu. Khi xóa sẽ gỡ tất cả liên kết hiện có. Phiên học và khảo sát được giữ lại.`,
-        )
-      )
-        return;
-      let notice = "Đã xóa khỏi thư viện.";
-      try {
-        await api("/documents/" + doc.id, "DELETE");
-      } catch (e) {
-        if (e.details?.deletion_committed) notice = e.message;
-        else if (e.status === 404) notice = "Tài liệu không còn trong thư viện hoặc không còn khả dụng.";
-        else throw e;
-      }
-      window.dispatchEvent(new CustomEvent("focusstudy:document-deleted", { detail: doc.id }));
-      setItems((old) => old.filter((d) => d.id !== doc.id));
-      setMessage(notice);
-      try { await load(); }
-      catch (e) {
-        if (alive() && e.name !== "AbortError") setMessage(notice + " Chưa tải lại được danh sách: " + e.message);
-      }
-    });
-  }
-  return (
-    <section className="library">
-      <h2>{onAttach ? "Thêm tài liệu vào phiên" : "Thư viện PDF"}</h2>
-      <p>Chọn lại tài liệu đã lưu hoặc tải PDF mới, tối đa 100 MB.</p>
-      <fieldset disabled={busy || disabled}>
-        <legend>Tài liệu của bạn</legend>
-        <form onSubmit={upload}>
-          <label>
-            Tải PDF mới
-            <input
-              aria-label="Chọn PDF mới"
-              name="file"
-              type="file"
-              accept="application/pdf"
-              required
-            />
-          </label>
-          <button>{onAttach ? "Tải lên và gắn" : "Tải lên"}</button>
-        </form>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            run(() => load());
-          }}
-        >
-          <label>
-            Tìm tài liệu
-            <input value={query} onChange={(e) => setQuery(e.target.value)} />
-          </label>
-          <button>Tìm / làm mới</button>
-        </form>
-        {retry && onAttach && (
-          <button onClick={() => run(() => attach(retry))}>
-            Thử gắn lại {retry.filename}
-          </button>
-        )}
-        <ul className="document-list">
-          {items.map((d) => (
-            <li key={d.id}>
-              <div>
-                <strong>{d.filename}</strong>
-                <small>{d.page_count} trang</small>
-              </div>
-              {onAttach ? (
-                <button
-                  disabled={linkedIds.includes(d.id)}
-                  onClick={() => run(() => attach(d))}
-                >
-                  {linkedIds.includes(d.id) ? "Đã gắn" : "Gắn vào phiên"}
-                </button>
-              ) : (
-                <>
-                  <a
-                    href={"/api/v1/documents/" + d.id + "/file"}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Mở PDF
-                  </a>
-                  <button onClick={() => remove(d)}>Xóa khỏi thư viện</button>
-                </>
-              )}
-            </li>
-          ))}
-        </ul>
-        {cursor && (
-          <button onClick={() => run(() => load(cursor))}>
-            Tải thêm tài liệu
-          </button>
-        )}
-      </fieldset>
-      {busy && <p role="status">Đang xử lý tài liệu…</p>}
-      {!busy && !items.length && <p>Chưa có tài liệu phù hợp.</p>}
-      <p role="status">{message}</p>
-    </section>
-  );
+    const deleted = e => { if (view?.id === e.detail) setView(null); list.reload(); };
+    const refresh = () => { if (!document.hidden) list.reload(); };
+    window.addEventListener("focusstudy:document-deleted", deleted); window.addEventListener("focus", refresh);
+    return () => { window.removeEventListener("focusstudy:document-deleted", deleted); window.removeEventListener("focus", refresh); };
+  }, [view?.id, list.reload]);
+  const closeUpload = () => { setUpload(false); list.reload(); };
+  if (view) return <section className="library-reader-page"><div className="fs-page-heading"><div><h1>{view.filename}</h1><p>Đang xem từ thư viện. Không ghi vị trí vào phiên học.</p></div><button onClick={() => setView(null)}>Quay lại thư viện</button></div><PdfViewer key={view.id} documentId={view.id} name={view.filename} pageCount={view.page_count}/></section>;
+  return <section className="document-library"><div className="fs-page-heading"><div><h1>Thư viện PDF</h1><p>Quản lý tài liệu học tập của bạn.</p></div><button className="primary" onClick={() => setUpload(true)}><Upload size={18}/>Tải PDF lên</button></div><form className="document-search library-search" onSubmit={e => { e.preventDefault(); list.setQuery(draft.trim()); if (draft.trim() === list.query) list.reload(); }}><Search size={19}/><input aria-label="Tìm kiếm tài liệu theo tên tệp" value={draft} onChange={e => setDraft(e.target.value)} placeholder="Tìm kiếm tài liệu (tên tệp)"/><button>Tìm kiếm</button></form>{message && <p role="status" className="document-success">{message}</p>}{list.busy && <p role="status">Đang tải thư viện…</p>}{list.error && <div role="alert">{list.error} <button onClick={list.reload}>Thử tải lại thư viện</button></div>}<ul className="library-file-list">{list.items.map(doc => <li key={doc.id}><PdfSymbol/><div className="library-file-copy"><strong>{doc.filename}</strong><div><span><Layers size={14}/>{doc.page_count} trang</span><span>{fileSize(doc.file_size)}</span><span><CalendarDays size={14}/>Tải lên {uploadedDate(doc.created_at)}</span></div></div><button className="open-library-document" onClick={() => setView(doc)}><BookOpen size={17}/>Mở tài liệu</button><DocumentMenu name={doc.filename}><button onClick={() => setView(doc)}><BookOpen size={16}/>Mở tài liệu</button><a href={`/api/v1/documents/${doc.id}/file`} target="_blank" rel="noreferrer"><ExternalLink size={16}/>Mở tab riêng</a><button className="document-menu-danger" onClick={() => setDeleting(doc)}><Trash2 size={16}/>Xóa khỏi thư viện</button></DocumentMenu></li>)}</ul>{!list.busy && !list.error && !list.items.length && <div className="library-empty"><PdfSymbol/><h3>{list.query ? "Không tìm thấy tài liệu" : "Thư viện đang trống"}</h3><p>{list.query ? "Thử tên tệp hoặc từ khóa khác." : "Tải PDF đầu tiên để chuẩn bị cho phiên học."}</p>{list.query?<button onClick={()=>{setDraft("");list.setQuery("");}}>Xóa tìm kiếm</button>:<button className="primary" onClick={()=>setUpload(true)}>Tải PDF đầu tiên</button>}</div>}{list.items.length > 0 && <nav aria-label="Phân trang thư viện PDF" className="library-pagination"><button disabled={list.busy || list.page === 1} onClick={list.previous}>Trang trước</button><span role="status">Trang {list.page} · Tối đa 10 PDF/trang</span><button disabled={list.busy || !list.cursor} onClick={list.next}>Trang sau</button></nav>}{upload && <Modal title="Tải PDF lên thư viện" onClose={closeUpload} wide><PdfUploadQueue onUploaded={() => { setMessage("Đã lưu PDF trong thư viện."); list.reload(); }} onCheckLibrary={closeUpload}/><p className="document-privacy-note">PDF được lưu trong tài khoản của bạn. Đóng hộp thoại có thể không hủy phần máy chủ đã nhận.</p></Modal>}{deleting && <DeleteDocumentDialog doc={deleting} onClose={() => { setDeleting(null); list.reload(); }} onDeleted={(_, notice) => { setDeleting(null); setMessage(notice); list.reload(); }}/>}</section>;
 }

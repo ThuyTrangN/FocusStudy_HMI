@@ -85,6 +85,18 @@ async def stream(socket: WebSocket, sid: str):
     coordinator._activity_mode = study_session.activity_mode
     visible, camera_on = True, False
     coordinator.set_stream_active(False)
+    def camera_event(action):
+        from ..modules.sessions import camera_history
+        with Session(socket.app.state.engine) as db:
+            if action in ("on", "touch"):
+                auth = AuthRepo(db).get_active_auth_session(token_hash, datetime.now(timezone.utc))
+                if auth is None:
+                    camera_history.update(db, session_uuid, stream_id, "auth_expired")
+                    db.commit()
+                    return
+            camera_history.update(db, session_uuid, stream_id, action)
+            db.commit()
+
     pending = None
     send_lock = asyncio.Lock()
 
@@ -130,7 +142,15 @@ async def stream(socket: WebSocket, sid: str):
 
         # 5. Message receive loop
         while True:
-            data = await socket.receive_json()
+            try:
+                data = await asyncio.wait_for(socket.receive_json(), timeout=30)
+            except asyncio.TimeoutError:
+                await socket.close(code=1000, reason="Connection timeout")
+                break
+            if not manager.is_current(str(session_uuid), stream_id):
+                break
+            if camera_on:
+                camera_event("touch")
             msg_type = data.get("type")
 
             if msg_type == "heartbeat":
@@ -155,11 +175,13 @@ async def stream(socket: WebSocket, sid: str):
                 coordinator.set_stream_active(visible and camera_on)
             elif msg_type == "camera_status":
                 camera_on = data.get("status") == "on"
+                camera_event("on" if camera_on else "camera_off")
                 coordinator.set_stream_active(visible and camera_on)
 
     except WebSocketDisconnect:
         pass
     finally:
+        camera_event("disconnected")
         coordinator.set_stream_active(False)
         if pending is not None:
             pending.cancel()

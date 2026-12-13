@@ -116,6 +116,7 @@ def login(body: Login, response: Response, db: Session, settings: Settings) -> L
     """Authenticate user credentials and issue session cookie + CSRF token."""
     email_norm = body.email.strip().lower()
     repo = Repository(db)
+    repo.begin_write()
     user = repo.get_user_by_email_normalized(email_norm)
 
     raw_password = body.password.get_secret_value()
@@ -165,7 +166,7 @@ def login(body: Login, response: Response, db: Session, settings: Settings) -> L
 
     return LoginResult(
         csrf_token=csrf_token,
-        user=User(id=UUID(user.id), email=user.email_normalized, name=user.name, role=user.role),
+        user=profile(user, db=db),
     )
 
 
@@ -185,9 +186,13 @@ def logout(
     response.delete_cookie(key=settings.csrf_cookie_name, path="/")
 
 
-def profile(user: UserModel) -> User:
-    """Return the authenticated user profile."""
-    return User(id=UUID(user.id), email=user.email_normalized, name=user.name, role=user.role)
+def profile(user: UserModel, db: Session | None = None) -> User:
+    """Return profile with immutable sign-in email and optional owner-only avatar URL."""
+    from sqlalchemy import select
+    from .models import AvatarModel
+    has_avatar = db.scalar(select(AvatarModel.user_id).where(AvatarModel.user_id == user.id)) if db is not None else None
+    return User(id=UUID(user.id), email=user.email_normalized, name=user.name, role=user.role,
+                avatar_url="/api/v1/auth/me/avatar" if has_avatar else None)
 
 
 def update_profile(body: UpdateProfile, user: UserModel, db: Session) -> User:
@@ -199,7 +204,7 @@ def update_profile(body: UpdateProfile, user: UserModel, db: Session) -> User:
         raise UnauthorizedError(message="Người dùng không tồn tại.")
     db.commit()
     db.refresh(updated)
-    return User(id=UUID(updated.id), email=updated.email_normalized, name=updated.name, role=updated.role)
+    return profile(updated, db=db)
 
 
 def csrf(auth_session: AuthSessionModel) -> Token:

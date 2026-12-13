@@ -29,7 +29,8 @@ def _signal(session_id, stream_id, frame_id, captured_at_ms, valid=True, state_v
     )
 
 
-def test_runtime_state_records_head_coverage():
+def test_runtime_state_records_head_coverage(tmp_path, monkeypatch):
+    monkeypatch.setenv("FOCUSSTUDY_DB", str(tmp_path / "standalone.sqlite3"))
     sid, stream_id = uuid4(), uuid4()
     runtime_state.reset_session(sid)
     try:

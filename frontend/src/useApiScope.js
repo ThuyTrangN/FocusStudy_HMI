@@ -9,13 +9,14 @@ export function useApiScope() {
     return () => c.abort();
   }, []);
   const api = useCallback(async (path, method = "GET", body, headers = {}, options = {}) => {
+    if (options.cleanup && method === "POST" && /^\/sessions\/[^/]+\/calibrations\/[^/]+\/cancel$/.test(path)) return request(path, { method, body, headers, notifyAuth: false });
     const c = scope.current;
     if (!c || c.signal.aborted) throw new DOMException("Aborted", "AbortError");
     const result = await request(path, {
       method,
       body,
       headers,
-      signal: c.signal,
+      signal: options.signal ? AbortSignal.any([c.signal, options.signal]) : c.signal,
       responseType: options.responseType,
     });
     if (c.signal.aborted) throw new DOMException("Aborted", "AbortError");

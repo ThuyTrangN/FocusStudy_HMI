@@ -25,18 +25,18 @@ def survey(s):
             "answers": payload.get("answers"), "sus_answers": payload.get("sus_answers")}
 
 
-def feedback(db, kind, target, s):
+def feedback(db, kind, target, s, current_reviews=None):
     result = {"kind": kind, "target_id": str(target), "status": s.status,
               "questionnaire_version": s.questionnaire_version,
               "participant_feedback": {k: s.payload[k] for k in FEEDBACK if s.payload and k in s.payload},
               "admin_review": None}
     if s.status == "available":
-        current = reviews.current(db, kind, target)
+        current = current_reviews[kind, str(target)] if current_reviews is not None else reviews.current(db, kind, target)
         result["admin_review"] = current.model_dump(mode="json", exclude={"source_payload", "source_token", "target_id", "kind"})
     return result
 
 
-def export_csv(db, filters, groups):
+def export_csv(db, filters, groups, *, captured_at=None):
     items, as_of, *_ = admin_service.scope(db, filters)
     selected = [g for g in GROUPS if g in groups]
     # Use same read snapshot opened by scope, current data bounded by its caps.
@@ -48,12 +48,18 @@ def export_csv(db, filters, groups):
             raise AppError("ADMIN_SCOPE_TOO_LARGE", "Phạm vi vượt 100.000 khoảng thời gian; hãy thu hẹp bộ lọc.", 422)
         for row in rows:
             intervals.setdefault(row.session_id, []).append(row)
-    captured = datetime.now(timezone.utc)
+    captured = captured_at or datetime.now(timezone.utc)
     header = ["evaluation_id", "participant_code", "created_at_utc", "order",
               "protocol_version", "status", "created_cutoff_utc", "exported_at_utc"]
     if "sessions" in selected: header += ["sessions_json"]
     if "surveys" in selected: header += ["current_session_surveys_json", "current_final_survey_json"]
     if "feedback" in selected: header += ["participant_feedback_json", "admin_feedback_reviews_json"]
+    current_reviews = None
+    if "feedback" in selected:
+        from .review_batch import current_many
+        entries = [("session", str(s.id), s.survey.payload) for item in items for s in item.sessions if s.survey.status == "available"]
+        entries += [("final", str(item.id), item.final_survey.payload) for item in items if item.final_survey.status == "available"]
+        current_reviews = current_many(db, entries)
     output = io.StringIO(newline="")
     writer = csv.writer(output)
     writer.writerow(header)
@@ -87,8 +93,8 @@ def export_csv(db, filters, groups):
                                 for s in item.sessions], ensure_ascii=False),
                     json.dumps(survey(item.final_survey), ensure_ascii=False)]
         if "feedback" in selected:
-            entries = [feedback(db, "session", s.id, s.survey) for s in item.sessions]
-            entries.append(feedback(db, "final", item.id, item.final_survey))
+            entries = [feedback(db, "session", s.id, s.survey, current_reviews) for s in item.sessions]
+            entries.append(feedback(db, "final", item.id, item.final_survey, current_reviews))
             participant = [{k: v for k, v in e.items() if k != "admin_review"} for e in entries]
             handling = [{"kind": e["kind"], "target_id": e["target_id"], "admin_review": e["admin_review"]} for e in entries]
             row += [json.dumps(participant, ensure_ascii=False), json.dumps(handling, ensure_ascii=False)]

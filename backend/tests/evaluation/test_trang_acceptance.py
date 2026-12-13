@@ -44,7 +44,14 @@ def data_snapshot(path):
     with sqlite3.connect(path) as db:
         names=["users","documents","study_sessions","session_documents","session_surveys",
                "evaluation_surveys","session_survey_revisions","evaluation_survey_revisions"]
-        return {name:db.execute(f"SELECT * FROM {name} ORDER BY 1").fetchall() for name in names}
+        # The tracking marker is deliberately lost when downgrading to a schema
+        # before camera history; upgrade must retain unknown for those rows.
+        result = {}
+        for name in names:
+            columns = ','.join(row[1] for row in db.execute(f'PRAGMA table_info({name})')
+                               if row[1] != 'camera_history_started_at')
+            result[name] = db.execute(f'SELECT {columns} FROM {name} ORDER BY 1').fetchall()
+        return result
 
 
 @pytest.mark.parametrize("predecessor",["20261206_01","20261209_01"])
@@ -69,7 +76,7 @@ def test_legacy_upgrade_keeps_pdf_surveys_and_history(ctx,predecessor):
     assert data_snapshot(ctx["path"])==before
     with sqlite3.connect(ctx["path"]) as db:
         assert not db.execute("PRAGMA foreign_key_check").fetchall()
-        assert db.execute("SELECT version_num FROM alembic_version").fetchone()[0]=="20261212_02"
+        assert db.execute("SELECT version_num FROM alembic_version").fetchone()[0]=="20261213_01"
 
 
 def test_three_features_integrated_and_csv_matches_fixture(ctx):

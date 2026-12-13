@@ -28,6 +28,11 @@ class CreateSession(Model):
     evaluation_id: UUID | None = None
 
 
+class BreakCommand(Command):
+    # Existing clients may omit the duration. 1 minute to 24 hours.
+    duration_ms: int = Field(default=300000, ge=60000, le=86400000, strict=True)
+
+
 class Capabilities(Model):
     head: bool
     gaze: bool
@@ -52,8 +57,23 @@ class SessionSnapshot(CreateSession):
     created_at: UTC
     started_at: UTC | None = None
     ended_at: UTC | None = None
+    break_duration_ms: NonNegativeInt | None = None
+    break_ends_at: UTC | None = None
+    break_remaining_ms: NonNegativeInt | None = None
+    break_expired: bool = False
     server_time: UTC
     support: SupportState
+
+
+class NumberedSessionPage(Model):
+    items: list[SessionSnapshot]
+    page: PositiveInt
+    limit: PositiveInt
+    total_items: NonNegativeInt
+    total_pages: NonNegativeInt
+    as_of: UTC
+    has_previous: bool
+    has_next: bool
 
 
 class DocumentCommand(Command):

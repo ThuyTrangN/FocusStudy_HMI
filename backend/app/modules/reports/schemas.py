@@ -18,7 +18,24 @@ class TimelinePage(Page[TimelineItem]):
     as_of: UTC
     state_version: NonNegativeInt
 
+class CameraInterval(Model):
+    id: UUID
+    stream_id: UUID
+    started_at: UTC
+    ended_at: UTC | None
+    counted_until: UTC
+    duration_ms: NonNegativeInt
+    end_reason: str | None
+
+class CameraHistory(Model):
+    status: Literal["complete", "partial", "unknown"]
+    used: bool | None
+    total_on_ms: NonNegativeInt | None
+    intervals: list[CameraInterval]
+    timeout_seconds: int
+
 class Report(Model):
+    camera: CameraHistory | None = None
     session_id: UUID
     state_version: NonNegativeInt = 0
     linked_documents: list[LinkedDocument] = Field(default_factory=list)
