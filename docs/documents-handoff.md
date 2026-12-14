@@ -107,3 +107,11 @@ Kiểm thử bổ sung: request qua socket Uvicorn/Vite/Edge xác nhận full/Ra
 Công cụ local mới: `backend/app/modules/documents/maintenance.py`. Hướng dẫn đầy đủ: [documents-maintenance.md](documents-maintenance.md). Mặc định report-only; apply chọn restore/quarantine cụ thể, yêu cầu offline confirmation và PID đã dừng. DB luôn read-only, không purge file. Restore kiểm tra hash/size, không ghi đè; mồ côi và part đủ điều kiện được cách ly giữ bytes.
 Kiểm tra thêm: chuẩn hóa Content-Range lỗi 416 thành `bytes */N` vì Starlette 0.46.2 mặc định thiếu unit. Ca Windows mở file thật rồi DELETE xác nhận 409 và metadata còn, đóng reader rồi DELETE 204. Regression toàn bộ 82 passed trước bổ sung header/test Windows cuối; sau bổ sung chạy lại toàn Documents/maintenance 37 passed (0 skipped), browser ca xóa/Range 1 passed. Trước đó toàn bộ browser 8 passed, hai ca xóa chạy lại sau bổ sung 403/409 đều passed; unit frontend 7 passed, build passed. Không cộng các lần chạy có test trùng nhau thành tổng pass giả. Có 1 warning deprecation AnyIO BlockingPortal từ Starlette TestClient.
 Không thay đổi DB/PDF thật bằng thao tác của task này; không migrate, không maintenance apply trên kho thật; không dừng/khởi động dịch vụ thật. DB thật đang bị giữ nên không xác nhận hash bất biến; metadata/schema backup cũ không được coi là hiện trạng mới. Các fixture và báo cáo test chỉ ở thư mục tạm hoặc data/study-flow-tests đã ignore.
+
+
+## 09/12/2026 — BE vị trí đọc theo phiên–PDF
+
+Thêm GET/PUT /api/v1/sessions/{sid}/documents/{did}/position; page/zoom lưu riêng theo liên kết, không thay Document schema.
+Dùng FK composite cascade nên giữ transaction/compensation xóa file hiện tại; không sửa Reports hoặc file storage.
+Viewer native chưa tự đọc/gửi page/zoom; FE integration nằm ngoài thay đổi.
+Hợp đồng, migration và kiểm thử: [pdf-reading-position-handoff.md](pdf-reading-position-handoff.md).

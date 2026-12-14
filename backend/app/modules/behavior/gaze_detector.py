@@ -62,12 +62,14 @@ class GazeDetector:
         self._candidate: bool | None = None
         self._candidate_down = False
         self._baseline: GazeBaseline | None = None
+        self._last_ms: int | None = None
         self._run = 0
 
     def reset(self) -> None:
         self._candidate, self._run = None, 0
         self._candidate_down = False
         self._baseline = None
+        self._last_ms = None
 
     def update(self, gaze: Branch, baseline: GazeBaseline | None, *,
                now_ms: int, captured_at_ms: int) -> GazeObservation:
@@ -84,9 +86,13 @@ class GazeDetector:
             self.reset()
             return GazeObservation(None, "missing_angle")
 
-        if baseline != self._baseline:
+        if self._last_ms is not None and captured_at_ms <= self._last_ms:
+            return GazeObservation(None, "stale")
+        if baseline != self._baseline or (
+                self._last_ms is not None and captured_at_ms - self._last_ms > self.max_age_ms):
             self.reset()
             self._baseline = baseline
+        self._last_ms = captured_at_ms
         yaw, pitch = float(gaze.yaw_deg), float(gaze.pitch_deg)
         dyaw, dpitch = abs(yaw - baseline.yaw_deg), abs(pitch - baseline.pitch_deg)
         candidate, down = classify_gaze(

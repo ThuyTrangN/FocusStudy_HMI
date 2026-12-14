@@ -4,10 +4,10 @@ Exposes REST endpoints for user registration, login, logout, identity profile,
 and CSRF token retrieval.
 """
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Response, UploadFile
 from sqlalchemy.orm import Session
 
-from .schemas import Register, UpdateProfile, User, Login, LoginResult, Token
+from .schemas import Register, UpdateProfile, User, Login, LoginResult, Token, ChangePassword, AvatarResult
 from .models import UserModel, AuthSessionModel
 from . import service
 from ...core.config import Settings
@@ -47,9 +47,9 @@ def logout(
 
 
 @router.get("/auth/me", status_code=200)
-def profile(user: UserModel = Depends(require_identity)) -> User:
+def profile(user: UserModel = Depends(require_identity), db: Session = Depends(get_db)) -> User:
     """Return the profile of the currently authenticated user."""
-    return service.profile(user)
+    return service.profile(user, db=db)
 
 
 @router.patch("/auth/me", status_code=200)
@@ -66,3 +66,37 @@ def update_profile(
 def csrf(auth_session: AuthSessionModel = Depends(require_auth_session)) -> Token:
     """Retrieve the current CSRF token for the authenticated session."""
     return service.csrf(auth_session)
+
+
+@router.post("/auth/me/password", status_code=204)
+def change_password(body: ChangePassword, user: UserModel = Depends(require_identity),
+                    auth_session: AuthSessionModel = Depends(require_auth_session), db: Session = Depends(get_db)):
+    from . import settings_service
+    settings_service.change_password(body, user, auth_session, db)
+    return Response(status_code=204, headers={"Cache-Control": "private, no-store"})
+
+
+@router.put("/auth/me/avatar", response_model=AvatarResult)
+async def upload_avatar(response: Response, file: UploadFile, user: UserModel = Depends(require_identity),
+                        db: Session = Depends(get_db)):
+    from . import settings_service
+    try:
+        data = await file.read(settings_service.MAX_UPLOAD_BYTES + 1)
+    finally:
+        await file.close()
+    response.headers["Cache-Control"] = "private, no-store"
+    return settings_service.save_avatar(data, user, db)
+
+
+@router.get("/auth/me/avatar")
+def read_avatar(user: UserModel = Depends(require_identity), db: Session = Depends(get_db)):
+    from . import settings_service
+    return Response(settings_service.get_avatar(user, db), media_type="image/png",
+        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+
+@router.delete("/auth/me/avatar", status_code=204)
+def delete_avatar(user: UserModel = Depends(require_identity), db: Session = Depends(get_db)):
+    from . import settings_service
+    settings_service.remove_avatar(user, db)
+    return Response(status_code=204)

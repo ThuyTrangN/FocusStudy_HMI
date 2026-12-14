@@ -32,18 +32,23 @@ class PromptDeduplicator:
         self.cooldown_ms, self.quiet_reset_ms = cooldown_ms, quiet_reset_ms
         self._last_prompt_ms: int | None = None
         self._quiet_since_ms: int | None = None
+        self._armed = True
 
     def allow(self, result: FusionResult, now_ms: int) -> bool:
         if not result.emit_prompt:
             if result.departed is False:
-                self._quiet_since_ms = self._quiet_since_ms or now_ms
+                if self._quiet_since_ms is None:
+                    self._quiet_since_ms = now_ms
                 if now_ms - self._quiet_since_ms >= self.quiet_reset_ms:
-                    self._last_prompt_ms = None
+                    self._armed = True
             else:
                 self._quiet_since_ms = None
             return False
         self._quiet_since_ms = None
+        if not self._armed:
+            return False
         if self._last_prompt_ms is not None and now_ms - self._last_prompt_ms < self.cooldown_ms:
             return False
         self._last_prompt_ms = now_ms
+        self._armed = False
         return True

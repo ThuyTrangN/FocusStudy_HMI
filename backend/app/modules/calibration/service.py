@@ -104,6 +104,8 @@ def begin(sid: UUID, body: Begin) -> Run:
             elif key[0] == sid and run.branch == body.branch:
                 if run.event_id == body.event_id:
                     _check_run(run, body.expected_state_version)
+                    if run.targets != targets:
+                        raise ConflictError("Mã yêu cầu đã dùng cho chế độ hiệu chỉnh khác.")
                     return _run_view(key[1], run.targets)
                 del _runs[key]
         cid = uuid4()
@@ -151,6 +153,8 @@ def record_frame(sid: UUID, signal: VisionSignal) -> None:
         for (session_id, _), run in _runs.items():
             if session_id != sid or run.target_started_ms is None or run.stream_changed:
                 continue
+            if run.state_version != signal.state_version or signal.captured_at_ms <= run.last_capture_ms:
+                continue
             if run.stream_id is not None and run.stream_id != signal.stream_id:
                 run.stream_changed = True
                 continue
@@ -161,8 +165,7 @@ def record_frame(sid: UUID, signal: VisionSignal) -> None:
             if run.branch == "gaze" and len(samples) >= REQUIRED:
                 continue
             settle_ms = GAZE_SETTLE_MS if run.branch == "gaze" else TARGET_SETTLE_MS
-            if (run.state_version != signal.state_version
-                    or signal.captured_at_ms < run.target_started_ms + settle_ms
+            if (signal.captured_at_ms < run.target_started_ms + settle_ms
                     or signal.frame_id <= run.last_frame_id
                     or signal.face_count != 1
                     or not _has_angles(signal.head)
@@ -272,16 +275,17 @@ def _verify(sid: UUID, branch: BranchName, result: CalibrationResult | None,
     key = (sid, branch)
     if result is None or not result.baseline:
         _streams.pop(key, None)
-        return measured
+        return measured.model_copy(update={"calibrated": False})
     state = _streams.get(key)
     if state is not None and signal.captured_at_ms < state.last_capture_ms:
         return measured
     if state is None or state.stream_id != signal.stream_id or state.result_id != result.id:
         state = _Verification(signal.stream_id, result.id)
     b = result.baseline
-    head_in_range = (
-        branch == "head" or _within(signal.head, float(b["head_yaw_deg"]), float(b["head_pitch_deg"]), 12)
-    )
+    head_in_range = branch == "head" or (
+        _within(signal.head, float(b["head_yaw_deg"]), float(b["head_pitch_deg"]), 12)
+        and ("head_roll_deg" not in b or (signal.head.roll_deg is not None
+             and abs(signal.head.roll_deg - float(b["head_roll_deg"])) <= 12)))
     if not state.verified and signal.frame_id > state.last_frame_id:
         if (signal.face_count != 1 or not head_in_range or not _within(
                 measured, float(b["yaw_deg"]), float(b["pitch_deg"]), 12)):
@@ -310,9 +314,17 @@ def _verify(sid: UUID, branch: BranchName, result: CalibrationResult | None,
 
 def invalidate_stream(sid: UUID) -> None:
     """Force baseline re-verification after camera off/on or reconnect."""
+    from ..behavior import runtime_state
+    runtime_state.break_continuity(sid)
     with _lock:
         _streams.pop((sid, "head"), None)
         _streams.pop((sid, "gaze"), None)
+
+
+def is_collecting(sid: UUID, version: int) -> bool:
+    with _lock:
+        return any(key[0] == sid and run.state_version == version and not run.stream_changed
+                   and _now() - run.started_at <= RUN_TTL for key, run in _runs.items())
 
 
 def apply_calibration(sid: UUID, signal: VisionSignal) -> VisionSignal:
@@ -320,6 +332,14 @@ def apply_calibration(sid: UUID, signal: VisionSignal) -> VisionSignal:
     if signal.session_id != sid or not 0 <= age_ms <= MAX_FRAME_AGE_MS:
         return signal
     with _lock:
+        for branch in ("head", "gaze"):
+            last = _streams.get((sid, branch))
+            if last and (signal.captured_at_ms <= last.last_capture_ms or (
+                    last.stream_id == signal.stream_id and signal.frame_id <= last.last_frame_id)):
+                invalid = dict(valid=False, calibrated=False, reasons=["stale"], yaw_deg=None, pitch_deg=None)
+                return signal.model_copy(update={
+                    "head": signal.head.model_copy(update=dict(invalid, roll_deg=None)),
+                    "gaze": signal.gaze.model_copy(update=invalid)})
         saved = read_for_stream(sid)
         head = _verify(sid, "head", saved.head, signal)
         gaze = _verify(sid, "gaze", saved.gaze, signal)

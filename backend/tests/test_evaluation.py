@@ -16,7 +16,9 @@ def test_pilot_with_real_auth_and_migrations(tmp_path, monkeypatch):
     monkeypatch.setenv("FOCUSSTUDY_DB", str(path))
     monkeypatch.setenv("FOCUSSTUDY_DOCS", str(tmp_path / "docs"))
     config = Config("backend/alembic.ini")
-    command.upgrade(config, "documents_001")
+    # Current application code requires the current schema. Legacy preservation
+    # is covered by dedicated migration tests.
+    command.upgrade(config, "head")
     with TestClient(app) as client:
         def api(method, url, payload=None, status=200):
             token = client.cookies.get("csrf_token", "")

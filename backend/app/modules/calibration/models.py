@@ -7,6 +7,17 @@ from sqlalchemy.orm import Mapped, mapped_column
 from ...core.database import Base
 
 
+class SignalSummaryRow(Base):
+    """One UTC second of branch availability. Never persist images or angles."""
+    __tablename__ = "signal_summaries"
+    session_id: Mapped[str] = mapped_column(
+        ForeignKey("study_sessions.id", ondelete="CASCADE"), primary_key=True)
+    bucket_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    samples_json: Mapped[list] = mapped_column(JSON, nullable=False)
+    last_context: Mapped[list] = mapped_column(JSON, nullable=False)
+    last_frame_id: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
 class CalibrationRunRow(Base):
     __tablename__ = "calibration_runs"
     __table_args__ = (

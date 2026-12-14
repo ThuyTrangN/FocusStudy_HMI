@@ -1,0 +1,23 @@
+import React,{useRef} from "react";
+import {BookOpen,Search,Check,Info,Camera,ShieldCheck} from "lucide-react";
+import {Modal} from "./DocumentUi";
+import {useDocumentList} from "./useDocumentList";
+import {evaluationSteps,conditions,currentTurn} from "./evaluationUi";
+export function EvaluationStepper({evaluation}){
+ const steps=evaluationSteps(evaluation);const active=steps.findIndex(s=>!s.done&&s.available);
+ return <ol className="evaluation-stepper" aria-label="Tiến độ buổi đánh giá">{steps.map((s,i)=><li key={s.label} data-done={s.done} data-locked={!s.done&&!s.available} aria-current={i===active?"step":undefined}><span>{s.done?<Check size={15}/>:i+1}</span><strong>{s.label}</strong><small>{s.done?"Hoàn thành":s.available?"Có thể thực hiện":"Chưa mở"}</small></li>)}</ol>;
+}
+export function EvaluationTabs({value,onChange}){
+ const refs=useRef([]),tabs=[["info","Thông tin"],["consent","Đồng ý tham gia"],["documents","Tài liệu & cấu hình"]];
+ return <div role="tablist" aria-label="Chi tiết buổi đánh giá" className="evaluation-tabs">{tabs.map(([key,label],i)=><button key={key} type="button" role="tab" aria-selected={value===key} aria-controls={"evaluation-tab-"+key} id={"evaluation-trigger-"+key} tabIndex={value===key?0:-1} ref={node=>refs.current[i]=node} onClick={()=>onChange(key)} onKeyDown={e=>{if(["ArrowLeft","ArrowRight","Home","End"].includes(e.key)){e.preventDefault();const n=e.key==="Home"?0:e.key==="End"?tabs.length-1:(i+(e.key==="ArrowRight"?1:-1)+tabs.length)%tabs.length;onChange(tabs[n][0]);refs.current[n]?.focus();}}}>{label}</button>)}</div>;
+}
+export function EvaluationConsent({evaluation,catalog}){
+ return <div className="evaluation-consent-text"><h3>{catalog.consent.title}</h3><p>{catalog.consent.text}</p><div className="evaluation-consent-facts"><p><ShieldCheck size={19}/>Khảo sát của buổi phục vụ đánh giá demo; quản trị viên có quyền xem dữ liệu theo thông báo.</p><p><Camera size={19}/>Camera là tùy chọn. Đồng ý tham gia không cấp quyền camera hoặc microphone.</p><p><Info size={19}/>Có thể dừng phiên bằng các điều khiển hiện có. Việc dừng phiên không tự xóa các câu trả lời đã gửi.</p></div>{evaluation.consent_version&&evaluation.consented_at?<p className="evaluation-success">Đã đồng ý: {evaluation.consent_version} · {new Date(evaluation.consented_at).toLocaleString("vi-VN",{timeZone:"Asia/Ho_Chi_Minh"})}</p>:<p className="evaluation-note">Đã ghi đồng ý theo dữ liệu cũ; chưa ghi nhận phiên bản thông báo/thời điểm xác nhận. Buổi cũ chưa hỗ trợ xác nhận lại thông báo tại đây.</p>}<p className="evaluation-subtle">Thông báo đang hiển thị: {catalog.consent.version}. Không yêu cầu tick lại chỉ vì đổi tab.</p></div>;
+}
+export function EvaluationFacts({evaluation,metadata}){
+ return <dl className="evaluation-facts"><div><dt>Người tham gia</dt><dd>{evaluation.participant_code}</dd></div><div><dt>Thứ tự</dt><dd>{conditions(evaluation).join(" → ")}</dd></div><div><dt>Quy trình</dt><dd>{evaluation.protocol_version}</dd></div>{conditions(evaluation).map((c,i)=>{const s=currentTurn(evaluation,c),m=s&&metadata[s.id];return <div key={c}><dt>Lượt {i+1} · Phiên {c}</dt><dd>{evaluation.document_codes[i]} · {m?.unavailable?"Chưa đọc được thông tin PDF":m?.filename||"Chưa có PDF được chọn"}</dd></div>;})}</dl>;
+}
+export function EvaluationPdfPicker({onSelect,onClose}){
+ const list=useDocumentList(),input=useRef(null);
+ return <Modal title="Chọn PDF cho lượt đánh giá" onClose={onClose} wide><form className="document-search" onSubmit={e=>{e.preventDefault();list.setQuery(input.current.value.trim());}}><Search size={18}/><input aria-label="Tìm PDF đánh giá" ref={input} placeholder="Tìm theo tên PDF…"/><button>Tìm</button></form><p className="evaluation-subtle">PDF được chọn riêng với mã D1/D2. Chọn ở đây chưa tạo hoặc bắt đầu phiên.</p>{list.busy&&<p role="status">Đang tải thư viện…</p>}{list.error&&<p role="alert">{list.error} <button onClick={list.reload}>Thử lại thư viện</button></p>}<ul className="evaluation-pdf-list">{list.items.map(doc=><li key={doc.id}><BookOpen size={20}/><div><strong>{doc.filename}</strong><small>{doc.page_count} trang</small></div><button type="button" onClick={()=>onSelect(doc)}>Chọn PDF</button></li>)}</ul>{!list.busy&&!list.error&&!list.items.length&&<p>Chưa có tài liệu phù hợp. Có thể tải PDF trong Thư viện PDF trước khi quay lại.</p>}{list.cursor&&<button type="button" disabled={list.busy} onClick={list.more}>Tải thêm PDF</button>}<footer className="document-dialog-actions"><button type="button" onClick={()=>onSelect(null)}>Chưa chọn PDF</button><button type="button" onClick={onClose}>Hủy</button></footer></Modal>;
+}

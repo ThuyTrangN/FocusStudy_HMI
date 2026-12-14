@@ -1,0 +1,19 @@
+import React,{useEffect,useRef,useState} from "react";
+import {Trash2,Download,BookOpen,AlertTriangle} from "lucide-react";
+import {request} from "./api";
+import {Modal} from "./DocumentUi";
+import {useReportCsv} from "./useReportCsv";
+import {dateTime} from "./reportUi";
+export default function DeleteSessionDialog({session,onClose,onDeleted}){
+  const [metadata,setMetadata]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(""),[revision,setRevision]=useState(0),[checking,setChecking]=useState(true);
+  const alive=useRef(true),lock=useRef(false),write=useRef(null),uncertain=useRef(false);const csv=useReportCsv();
+  useEffect(()=>{const c=new AbortController();setChecking(true);setMetadata(null);setError("");request(`/sessions/${session.id}`,{signal:c.signal}).then(s=>{if(!c.signal.aborted)setMetadata(s);}).catch(e=>{if(!c.signal.aborted){if(e.status===404)onDeleted(session.id,"Phiên không còn tồn tại hoặc không thể truy cập. Đã cập nhật lịch sử.");else setError(e.message);}}).finally(()=>{if(!c.signal.aborted)setChecking(false);});return()=>c.abort();},[session.id,revision]);
+  useEffect(()=>()=>{alive.current=false;write.current?.abort();},[]);
+  async function remove(){if(lock.current||!metadata)return;lock.current=true;setBusy(true);setError("");const c=new AbortController();write.current=c;
+    try{if(uncertain.current)await request(`/sessions/${session.id}`,{signal:c.signal});uncertain.current=true;await request(`/sessions/${session.id}`,{method:"DELETE",signal:c.signal});if(alive.current)onDeleted(session.id);}
+    catch(e){if(c.signal.aborted||!alive.current)return;if(e.status===404){onDeleted(session.id,"Phiên không còn trong lịch sử. Đã cập nhật danh sách.");return;}if(!e.status||e.status>=500){try{await request(`/sessions/${session.id}`,{signal:c.signal});if(alive.current)setError("Chưa xác nhận xóa. Phiên vẫn còn khi kiểm tra lại; bạn có thể thử lại.");}catch(check){if(check.status===404){onDeleted(session.id);return;}if(alive.current)setError("Chưa kiểm tra được kết quả xóa. Lần thử lại sẽ đối chiếu trước khi xóa.");}}else{uncertain.current=false;setError(e.message);if(e.status===409)setMetadata(null);}}
+    finally{lock.current=false;if(alive.current)setBusy(false);}
+  }
+  const final=metadata&&["completed","cancelled"].includes(metadata.status);
+  return <Modal title="Xóa phiên học này?" onClose={onClose}><div className="delete-session-goal"><BookOpen size={24}/><div><small>Mục tiêu học</small><strong>{session.goal||"Phiên học"}</strong><span>{dateTime(metadata?.created_at||session.created_at)}</span></div></div><p>Phiên sẽ bị xóa vĩnh viễn, bao gồm các khoảng học/tạm dừng/nghỉ, lịch sử camera, dữ liệu liên quan và báo cáo của phiên.</p><p>Các tệp PDF trong thư viện vẫn được giữ lại.</p>{checking&&<p role="status">Đang kiểm tra thông tin phiên…</p>}{metadata?.evaluation_id&&<div className="history-warning"><AlertTriangle size={20}/><p>Phiên thuộc buổi đánh giá. Liên kết và câu trả lời khảo sát của phiên sẽ bị xóa. Với phiên đã hoàn tất, khảo sát tổng kết của buổi cũng bị xóa nếu đã có.</p></div>}{metadata&&!final&&<p className="history-warning">Phiên chưa kết thúc. Xóa sẽ loại bỏ phiên đang mở; không thể tiếp tục phiên này.</p>}{final&&<button type="button" className="text-button" disabled={busy||csv.busy} onClick={()=>csv.download(session.id)}><Download size={16}/>{csv.busy?"Đang xuất…":"Xuất báo cáo phiên (CSV)"}</button>}{error&&<p role="alert">{error}</p>}{csv.error&&<p role="alert">{csv.error}</p>}{!checking&&!metadata&&<button type="button" onClick={()=>setRevision(v=>v+1)}>Thử kiểm tra lại phiên</button>}<footer className="document-dialog-actions"><button type="button" onClick={onClose}>Hủy</button><button type="button" className="document-danger" disabled={busy||checking||csv.busy||!metadata} onClick={remove}><Trash2 size={16}/>{busy?"Đang xóa…":"Xóa phiên"}</button></footer></Modal>;
+}

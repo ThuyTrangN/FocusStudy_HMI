@@ -15,6 +15,12 @@ class Repository:
     def __init__(self, session: Session):
         self.session = session
 
+    def begin_write(self) -> None:
+        """Serialize credential changes and login verification on SQLite."""
+        connection = self.session.connection()
+        if not connection.connection.driver_connection.in_transaction:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+
     def get_user_by_email_normalized(self, email_normalized: str) -> UserModel | None:
         """Find a user by normalized email."""
         stmt = select(UserModel).where(UserModel.email_normalized == email_normalized)

@@ -5,7 +5,7 @@ Defines the User and AuthSession database tables adhering to docs/database-desig
 
 from datetime import datetime, timezone
 from uuid import uuid4
-from sqlalchemy import DateTime, ForeignKey, String
+from sqlalchemy import DateTime, ForeignKey, String, LargeBinary
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from ...core.database import Base
 
@@ -53,3 +53,10 @@ class AuthSessionModel(Base):
 
     # Relationships
     user: Mapped["UserModel"] = relationship("UserModel", back_populates="auth_sessions")
+
+
+class AvatarModel(Base):
+    __tablename__ = "user_avatars"
+    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    content: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

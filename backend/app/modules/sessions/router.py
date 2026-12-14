@@ -5,17 +5,21 @@ document attachment, multi-document linking, and study data cleanup.
 """
 
 from uuid import UUID
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.orm import Session
 
 from . import service
 from .schemas import (
     CreateSession,
+    BreakCommand,
+    ReadingPosition,
+    ReadingPositionUpdate,
     DashboardResponse,
     DateField,
     DocumentCommand,
     SessionDocumentList,
     SessionSnapshot,
+    NumberedSessionPage,
     SessionSortBy,
     SortOrder,
     Status,
@@ -44,6 +48,8 @@ def create(
 def list_sessions(
     cursor: str | None = Query(None, max_length=2048),
     limit: int = Query(20, ge=1, le=100),
+    page: int | None = Query(None, ge=1),
+    as_of: UTC | None = None,
     status: list[Status] | None = Query(None),
     q: str | None = Query(None, max_length=200),
     goal: str | None = Query(None, max_length=200),
@@ -56,10 +62,12 @@ def list_sessions(
     user: UserModel = Depends(require_identity),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
-) -> Page[SessionSnapshot]:
+) -> Page[SessionSnapshot] | NumberedSessionPage:
     """List study sessions owned by user with search, filters, sorting, and stable pagination."""
     return service.list_sessions(
         cursor=cursor,
+        page=page,
+        page_as_of=as_of,
         limit=limit,
         status=status,
         q=q,
@@ -131,7 +139,7 @@ def pause_session(
 @router.post("/sessions/{sid}/break", status_code=200)
 def break_session(
     sid: UUID,
-    body: Command,
+    body: BreakCommand,
     user: UserModel = Depends(require_identity),
     db: Session = Depends(get_db),
 ) -> SessionSnapshot:
@@ -241,3 +249,23 @@ def select_active_document(
 ) -> SessionDocumentList:
     """Set which linked PDF is currently being read."""
     return service.select_active_document(sid=sid, did=did, user=user, db=db)
+
+
+@router.get("/sessions/{sid}/documents/{did}/position", response_model=ReadingPosition)
+def reading_position(
+    sid: UUID, did: UUID, response: Response,
+    user: UserModel = Depends(require_identity),
+    db: Session = Depends(get_db),
+) -> ReadingPosition:
+    response.headers["Cache-Control"] = "private, no-store"
+    return service.get_reading_position(sid, did, user, db)
+
+
+@router.put("/sessions/{sid}/documents/{did}/position", response_model=ReadingPosition)
+def save_reading_position(
+    sid: UUID, did: UUID, body: ReadingPositionUpdate, response: Response,
+    user: UserModel = Depends(require_identity),
+    db: Session = Depends(get_db),
+) -> ReadingPosition:
+    response.headers["Cache-Control"] = "private, no-store"
+    return service.save_reading_position(sid, did, body, user, db)

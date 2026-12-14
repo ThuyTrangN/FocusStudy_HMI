@@ -55,6 +55,17 @@ class RatingRow(Base):
     helpful: Mapped[bool] = mapped_column(Boolean, nullable=False)
     created_at: Mapped[str] = mapped_column(String(40), nullable=False)
     updated_at: Mapped[str] = mapped_column(String(40), nullable=False)
+    # Previous PUT values are needed for timeline pagination at a fixed as_of.
+    history_json: Mapped[list | None] = mapped_column(JSON)
+
+
+class SupportReceipt(Base):
+    """Scope client event keys to one session, including ACK and toggle retries."""
+    __tablename__ = "support_receipts"
+    session_id: Mapped[str] = mapped_column(
+        ForeignKey("study_sessions.id", ondelete="CASCADE"), primary_key=True)
+    event_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
 
 
 class SupportStateModel(Base):

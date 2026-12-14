@@ -104,6 +104,9 @@ def test_screen_baseline_persists_and_is_rechecked_on_a_new_stream(calibration_d
     outside = service.apply_calibration(sid, frame(sid, new_stream, clock, head=(25, 0)))
     assert not outside.gaze.calibrated
     assert outside.gaze.reasons == ["outside_verified_posture"]
+    tilted = frame(sid, new_stream, clock)
+    tilted.head.roll_deg = 18
+    assert service.apply_calibration(sid, tilted).gaze.reasons == ["outside_verified_posture"]
 
 
 def test_failed_verification_preserves_previous_valid_baseline(calibration_db):
@@ -205,3 +208,51 @@ def test_gaze_settle_and_gap_require_fresh_consecutive_samples(calibration_db):
     assert select(sid, run, "center").samples == 3
     service.record_frame(sid, frame(sid, stream, clock, step=3000))
     assert select(sid, run, "center").samples == 1
+
+
+def test_shared_coverage_cutoff_invalid_stream_gap_and_pause(calibration_db):
+    from backend.app.modules.sessions.models import SessionIntervalModel
+    from backend.app.modules.behavior import runtime_state as coverage
+    engine, sid, clock = calibration_db
+    stream = uuid4()
+    def instant():
+        return datetime.fromtimestamp(clock.ms / 1000, timezone.utc)
+
+    with Session(engine) as db:
+        study = db.get(StudySessionModel, str(sid))
+        study.started_at = instant()
+        active = SessionIntervalModel(session_id=str(sid), kind="active", started_at=instant())
+        db.add(active)
+        db.commit()
+
+        def emit(step=500, gaze_valid=True):
+            signal = frame(sid, stream, clock, step=step)
+            signal.head.calibrated = True
+            signal.gaze.calibrated = gaze_valid
+            coverage.record_signal(sid, signal)
+            coverage.record_signal(sid, signal)
+            db.commit()
+
+        emit()
+        emit()
+        cutoff = instant()
+        emit(gaze_valid=False)
+        emit()
+        stream = uuid4()
+        emit()
+        emit(step=2001)
+        emit()
+        active.ended_at = instant()
+        db.commit()
+        emit()
+        end = instant()
+        early = coverage.get_coverage(sid, cutoff)
+        assert early.head_total == early.gaze_valid == 2
+        assert early.head_ranges == early.gaze_ranges == [(cutoff - timedelta(milliseconds=500), cutoff)]
+        coverage.reset_session(sid)
+        data = coverage.get_coverage(sid, end, db=db)
+        assert data.head_total == data.head_valid == data.gaze_total == 7
+        assert data.gaze_valid == 6
+        assert sum((b - a for a, b in data.head_ranges), timedelta()) == timedelta(seconds=2)
+        assert sum((b - a for a, b in data.gaze_ranges), timedelta()) == timedelta(seconds=1)
+        assert coverage.get_coverage(uuid4(), end) is None

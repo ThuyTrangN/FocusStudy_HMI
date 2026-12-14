@@ -99,7 +99,9 @@ def load(sid, user_id, db, sources=None, now=None, expected_state_version=None):
         helpful = sum(p.helpful for p in rated)
         rating_stats = {"rated": len(rated), "helpful": helpful, "helpful_ratio": ratio(helpful, len(rated))}
         response_rate = ratio(prompt_stats["answered"], prompt_stats["shown"])
-    result = Report(session_id=sid, goal=session.goal, status=session.status,
+    from ..sessions import camera_history
+    camera = camera_history.report(db, session, cutoff)
+    result = Report(camera=camera, session_id=sid, goal=session.goal, status=session.status,
         created_at=utc(session.created_at),
         started_at=utc(session.started_at) if session.started_at else None,
         ended_at=utc(session.ended_at) if session.ended_at else None,

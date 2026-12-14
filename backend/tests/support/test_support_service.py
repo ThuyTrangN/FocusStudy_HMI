@@ -10,7 +10,7 @@ from backend.app.modules.calibration import service as calibration_service
 from backend.app.modules.documents.models import DocumentRecord  # register the document FK target
 from backend.app.modules.evaluation.models import EvaluationRecord  # register the session FK target
 from backend.app.modules.sessions.models import StudySessionModel
-from backend.app.modules.support.service import SupportService
+from backend.app.modules.support.service import SupportService, dt
 
 
 @pytest.fixture
@@ -34,6 +34,8 @@ def test_shown_ack_feedback_cooldown_and_ab_adaptation(support_db, condition, su
     now = datetime.now(timezone.utc)
     service = SupportService(db)
     sid_uuid = UUID(sid)
+    db.get(StudySessionModel, sid).condition = condition
+    db.commit()
     monkeypatch.setattr(calibration_service, "head_baseline", lambda _: (0.0, 0.0))
     prompt = service.create_prompt(sid_uuid,
                                    reason="looking_down", message_key="looking_down",
@@ -98,6 +100,8 @@ def test_angle_prompt_requires_matching_calibration(support_db, reason, baseline
 def test_taking_notes_only_suppresses_downward_gaze_in_b(support_db, monkeypatch, condition,
                                                           looking_down, elapsed, allowed):
     db, sid_text = support_db
+    db.get(StudySessionModel, sid_text).condition = condition
+    db.commit()
     sid = UUID(sid_text)
     now = datetime.now(timezone.utc)
     service = SupportService(db)
@@ -112,3 +116,54 @@ def test_taking_notes_only_suppresses_downward_gaze_in_b(support_db, monkeypatch
     gaze = service.create_prompt(sid, reason="gaze_away", message_key="gaze_away",
                                  choices=["return_to_study"], now=now + timedelta(seconds=elapsed))
     assert (gaze is not None) is allowed
+
+
+@pytest.mark.parametrize("condition,reason,seconds,allowed", [
+    ("A", "looking_down", 60, True),
+    ("A", "gaze_away", 60, True),
+    ("B", "looking_down", 179.999, False),
+    ("B", "gaze_away", 179.999, False),
+    ("B", "head_turned", 60, True),
+    ("B", "looking_down", 180, True),
+    ("B", "gaze_away", 180, True),
+])
+def test_notes_boundary_from_first_feedback(support_db, monkeypatch, condition, reason, seconds, allowed):
+    db, key = support_db
+    db.get(StudySessionModel, key).condition = condition
+    db.commit()
+    service = SupportService(db)
+    sid = UUID(key)
+    monkeypatch.setattr(calibration_service, "head_baseline", lambda _: (0, 0))
+    monkeypatch.setattr(calibration_service, "gaze_baseline", lambda _: (0, 0, 1))
+    monkeypatch.setattr(calibration_service, "gaze_is_down", lambda _: True)
+    t = datetime.now(timezone.utc)
+    p = service.create_prompt(sid, reason="no_face", message_key="camera_no_face",
+                              choices=["taking_notes"], now=t)
+    pid = UUID(p.id)
+    service.acknowledge_shown(sid, pid, t, now=t)
+    event = uuid4()
+    t += timedelta(seconds=1)
+    service.feedback(sid, pid, "taking_notes", event, now=t)
+    _, duplicate = service.feedback(sid, pid, "taking_notes", event, now=t + timedelta(seconds=25))
+    assert duplicate
+    followup = service.create_prompt(sid, reason=reason, message_key=reason,
+                                     choices=["snooze"], now=t + timedelta(seconds=seconds))
+    assert (followup is not None) is allowed
+
+
+@pytest.mark.parametrize("choice,delay", [("snooze", 180), ("studying_elsewhere", 300)])
+def test_snooze_and_repeat_ack_do_not_extend_deadlines(support_db, choice, delay):
+    db, key = support_db
+    service, sid = SupportService(db), UUID(key)
+    t = datetime.now(timezone.utc)
+    request = dict(reason="no_face", message_key="camera_no_face", choices=[choice])
+    p = service.create_prompt(sid, **request, now=t)
+    pid = UUID(p.id)
+    service.acknowledge_shown(sid, pid, t, now=t)
+    service.acknowledge_shown(sid, pid, t, now=t + timedelta(seconds=4))
+    assert dt(service.state(sid).cooldown_until) == t + timedelta(minutes=1)
+    with pytest.raises(ValueError):
+        service.feedback(sid, pid, "taking_notes", uuid4(), now=t + timedelta(seconds=5))
+    service.feedback(sid, pid, choice, uuid4(), now=t + timedelta(seconds=6))
+    assert service.create_prompt(sid, **request, now=t + timedelta(seconds=delay + 5)) is None
+    assert service.create_prompt(sid, **request, now=t + timedelta(seconds=delay + 6)) is not None

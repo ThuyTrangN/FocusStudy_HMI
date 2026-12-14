@@ -49,6 +49,12 @@ class GazeCalibrator:
             quality["pitch_mad_deg"] = median(abs(s.gaze.pitch_deg - pitch) for s in center)
             baseline = {"yaw_deg": yaw, "pitch_deg": pitch,
                         "head_yaw_deg": head_yaw, "head_pitch_deg": head_pitch}
+            rolls = [s.head.roll_deg for s in center if s.head.roll_deg is not None]
+            if rolls:
+                baseline["head_roll_deg"] = median(rolls)
+                if any(s.head.roll_deg is None or abs(s.head.roll_deg - baseline["head_roll_deg"]) > 12
+                       for group in groups.values() for s in group):
+                    reasons.append("head_roll_unstable")
             if any(abs(s.head.yaw_deg - head_yaw) > 10 or abs(s.head.pitch_deg - head_pitch) > 10
                    for group in groups.values() for s in group):
                 reasons.append("head_unstable")
@@ -89,7 +95,8 @@ def _screen_region(groups, baseline, quality) -> list[str]:
     yaw_error = abs(verify_yaw - (yaw + right) / 2)
     pitch_error = abs(verify_pitch - (pitch + up) / 2)
     quality.update(verify_yaw_error_deg=yaw_error, verify_pitch_error_deg=pitch_error)
-    if yaw_error > max(3, (right - yaw) / 4) or pitch_error > max(3, (up - pitch) / 4):
+    if (not yaw < verify_yaw < right or not pitch < verify_pitch < up
+            or yaw_error > max(3, (right - yaw) / 4) or pitch_error > max(3, (up - pitch) / 4)):
         return ["verification_target_missed"]
     baseline.update(left_yaw_deg=left, right_yaw_deg=right, down_pitch_deg=down, up_pitch_deg=up)
     return []

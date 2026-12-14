@@ -19,6 +19,7 @@ from .models import SessionDocumentModel, SessionIntervalModel, StudySessionMode
 from .repository import Repository
 from .schemas import (
     Capabilities,
+    BreakCommand,
     CreateSession,
     DailyStudyStat,
     DashboardResponse,
@@ -28,6 +29,7 @@ from .schemas import (
     SessionDocumentItem,
     SessionDocumentList,
     SessionSnapshot,
+    NumberedSessionPage,
     SessionSortBy,
     SortOrder,
     Status,
@@ -107,6 +109,9 @@ def build_snapshot(
         outside_until=to_utc(support_record.outside_until) if support_record else None,
     )
 
+    break_end = to_utc(session.break_ends_at) if session.status == "break" else None
+    remaining = max(0, int((break_end - ensure_utc(now)).total_seconds() * 1000)) if break_end else None
+
     return SessionSnapshot(
         id=UUID(session.id),
         goal=session.goal,
@@ -123,6 +128,10 @@ def build_snapshot(
         created_at=ensure_utc(session.created_at),
         started_at=to_utc(session.started_at),
         ended_at=to_utc(session.ended_at),
+        break_duration_ms=session.break_duration_ms if break_end else None,
+        break_ends_at=break_end,
+        break_remaining_ms=remaining,
+        break_expired=remaining == 0 if remaining is not None else False,
         server_time=now,
         support=support,
     )
@@ -250,6 +259,8 @@ def list_sessions(
     limit: int = 20,
     status: list[Status] | Status | None = None,
     *,
+    page: int | None = None,
+    page_as_of: datetime | None = None,
     q: str | None = None,
     goal: str | None = None,
     date_from: str | None = None,
@@ -261,10 +272,15 @@ def list_sessions(
     default_timezone: str = "Asia/Ho_Chi_Minh",
     user: UserModel,
     db: Session,
-) -> Page[SessionSnapshot]:
+) -> Page[SessionSnapshot] | NumberedSessionPage:
     """List sessions owned by current user with search, filters, sorting, and stable cursor pagination."""
     if not 1 <= limit <= 100:
         raise AppError("INVALID_FILTER", "Giới hạn trang phải từ 1 đến 100.", 422)
+
+    if page is not None and (page < 1 or cursor is not None):
+        raise AppError("INVALID_PAGINATION", "Trang phải từ 1 và không được dùng cùng cursor.", 422)
+    if page_as_of is not None and page is None:
+        raise AppError("INVALID_PAGINATION", "as_of chỉ dùng với phân trang theo số trang.", 422)
 
     if isinstance(status, str):
         statuses = [status]
@@ -296,6 +312,10 @@ def list_sessions(
 
     queried_at = datetime.now(timezone.utc)
     as_of = queried_at
+    if page_as_of is not None:
+        if page_as_of.tzinfo is None or page_as_of > queried_at:
+            raise AppError("INVALID_AS_OF", "Mốc phân trang phải có múi giờ và không ở tương lai.", 422)
+        as_of = ensure_utc(page_as_of)
     after_key: list | None = None
 
     if cursor:
@@ -342,6 +362,16 @@ def list_sessions(
         for s in sessions
     ]
     ordered = _sort_snapshots(snapshots, sort_by, sort_order)
+
+    if page is not None:
+        total = len(ordered)
+        offset = (page - 1) * limit
+        pages = (total + limit - 1) // limit
+        return NumberedSessionPage(
+            items=ordered[offset:offset + limit], page=page, limit=limit,
+            total_items=total, total_pages=pages, as_of=as_of,
+            has_previous=page > 1 and pages > 0, has_next=page < pages,
+        )
 
     if after_key is not None:
         ordered = [s for s in ordered if _is_after_cursor(s, after_key, sort_by, sort_order)]
@@ -545,6 +575,9 @@ def execute_lifecycle_command(
 
     # 1. Command deduplication check
     payload_dict = body.model_dump()
+    # Preserve hashes for retries of legacy break commands without a duration.
+    if action == "break" and "duration_ms" not in body.model_fields_set:
+        payload_dict.pop("duration_ms", None)
     payload_hash = compute_payload_hash(payload_dict)
     existing_cmd = repo.get_command(session.id, str(body.event_id))
 
@@ -575,12 +608,22 @@ def execute_lifecycle_command(
     elif action == "break":
         repo.close_open_interval(session.id, now)
         repo.create_interval(session.id, "break", now)
+        session.break_duration_ms = getattr(body, "duration_ms", 300000)
+        session.break_ends_at = now + timedelta(milliseconds=session.break_duration_ms)
     elif action == "resume":
         repo.close_open_interval(session.id, now)
         repo.create_interval(session.id, "active", now)
     elif action in ("finish", "cancel"):
         session.ended_at = now
         repo.close_open_interval(session.id, now)
+
+    if next_status != "break":
+        session.break_duration_ms = None
+        session.break_ends_at = None
+
+    if action in ("pause", "break", "finish", "cancel"):
+        from . import camera_history
+        camera_history.close(db, session.id, action, now=now)
 
     # 5. Apply state changes
     session.status = next_status
@@ -614,7 +657,7 @@ def start_session(sid: UUID, body: Command, user: UserModel, db: Session) -> Ses
 def pause_session(sid: UUID, body: Command, user: UserModel, db: Session) -> SessionSnapshot:
     return execute_lifecycle_command(sid, "pause", body, user, db)
 
-def break_session(sid: UUID, body: Command, user: UserModel, db: Session) -> SessionSnapshot:
+def break_session(sid: UUID, body: BreakCommand, user: UserModel, db: Session) -> SessionSnapshot:
     return execute_lifecycle_command(sid, "break", body, user, db)
 
 def resume_session(sid: UUID, body: Command, user: UserModel, db: Session) -> SessionSnapshot:
@@ -840,3 +883,58 @@ def delete_study_data(user: UserModel, db: Session) -> None:
     from ..calibration import service as calibration_service
     for raw_sid in session_ids:
         calibration_service.invalidate_stream(UUID(raw_sid))
+
+
+
+# -- Reading position --------------------------------------------------------
+
+def _position_context(sid, did, user, db):
+    repo = Repository(db)
+    session = _require_session(repo, sid, user)
+    document = documents_service.get_owned_document(db, user.id, did)
+    if not repo.get_session_document_link(str(sid), str(did)):
+        raise NotFoundError(message="Tài liệu chưa được liên kết với phiên học này.")
+    return session, document
+
+
+def _position_response(sid, did, row):
+    from .schemas import ReadingPosition
+    updated = row.updated_at if row else None
+    if updated is not None and updated.tzinfo is None:
+        updated = updated.replace(tzinfo=timezone.utc)
+    return ReadingPosition(
+        session_id=sid, document_id=did,
+        page_number=row.page_number if row else 1,
+        zoom=row.zoom if row else 100,
+        updated_at=updated,
+    )
+
+
+def get_reading_position(sid, did, user, db):
+    from . import positions
+    _position_context(sid, did, user, db)
+    return _position_response(sid, did, positions.get(db, str(sid), str(did)))
+
+
+def save_reading_position(sid, did, body, user, db):
+    from . import positions
+    from ...core.errors import AppError
+
+    # Acquire the SQLite writer lock before checking link/state. A concurrent
+    # unlink/delete/finish cannot commit between this check and the write.
+    positions.begin_write(db)
+    session, document = _position_context(sid, did, user, db)
+    _require_mutable(session)
+    if body.page_number > document.page_count:
+        raise AppError(
+            code="VALIDATION_ERROR", status_code=422,
+            message="Trang đọc vượt quá số trang của tài liệu.",
+            details={"field": "page_number", "page_count": document.page_count},
+        )
+    row = positions.upsert(
+        db, str(sid), str(did), body.page_number, body.zoom,
+        datetime.now(timezone.utc),
+    )
+    result = _position_response(sid, did, row)
+    db.commit()
+    return result

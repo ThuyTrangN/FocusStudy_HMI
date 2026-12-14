@@ -211,3 +211,18 @@ class AdminSummary(Model):
 class AdminListFilters(AdminFilters):
     cursor: str | None = Field(default=None, max_length=2048)
     limit: int = Field(default=20, ge=1, le=100)
+
+
+class AdminEvaluationDetail(AdminEvaluation):
+    # Additive detail-only metadata; listing/summary/export remain unchanged.
+    feedback_reviews: list[dict] = Field(default_factory=list)
+
+
+class AdminExportFilters(AdminFilters):
+    groups: list[Literal["sessions", "surveys", "feedback"]] | None = Field(default=None, min_length=1, max_length=3)
+
+    @model_validator(mode="after")
+    def unique_groups(self):
+        if self.groups is not None and len(set(self.groups)) != len(self.groups):
+            raise ValueError("Duplicate export group")
+        return self
