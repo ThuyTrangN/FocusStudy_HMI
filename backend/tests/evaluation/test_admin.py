@@ -76,7 +76,7 @@ def test_admin_permissions_filters_summary_export(ctx):
     exported=api('GET','/admin/evaluations/export.csv?'+filters)
     assert exported.content.startswith(b'\xef\xbb\xbf')
     csv_rows=list(csv.DictReader(io.StringIO(exported.content.decode('utf-8-sig'))))
-    assert [r['id'] for r in items]==[r['Mã buổi thử'] for r in csv_rows]==[eid]
+    assert [r['id'] for r in items]==[r['evaluation_id'] for r in csv_rows]==[eid]
     assert summary['total_evaluations']==1 and summary['pair_complete']==1
     assert summary['sus_by_version']==[dict(version='sus-vi-pilot-v1',submitted=1,sample_size=1,not_calculable=0,mean_score=100)]
     assert summary['session_surveys_by_version']=={'session-pilot-v2':2}
@@ -115,8 +115,8 @@ def test_unknown_version_invalid_sus_and_csv_safety(ctx):
     summary=api('GET','/admin/evaluations/summary').json()
     assert summary['sus_by_version'][0]['sample_size']==0 and summary['sus_by_version'][0]['not_calculable']==1
     csv_rows=list(csv.DictReader(io.StringIO(api('GET','/admin/evaluations/export.csv').content.decode('utf-8-sig'))))
-    assert csv_rows[0]['Mã người tham gia'].startswith("'")
-    assert csv_rows[0]['[Điều kiện A] Trải nghiệm thực tế']=='<img src=x>\n"Tiếng Việt"'
+    assert csv_rows[0]['participant_code'].startswith("'")
+    assert json.loads(csv_rows[0]['sessions_current_json'])[0]['survey']['payload']['actual_experience']=='<img src=x>\n"Tiếng Việt"'
     with sqlite3.connect(ctx['path']) as db:
         db.execute('update evaluation_surveys set payload=? where evaluation_id=?',(json.dumps(dict(FINAL,sus_answers=[True]*10)),eid))
     assert api('GET',f'/admin/evaluations/{eid}').json()['sus']==dict(status='invalid_answers',score=None)
@@ -178,35 +178,3 @@ def test_dates_exact_duplicate_participant_and_private_pdf(ctx):
     assert [r['id'] for r in api('GET',url).json()['items']]==[first]
     api('GET',f'/documents/{did}/file',status=404)
     api('GET',f'/documents/{did}',status=404)
-
-
-def test_csv_export_flattens_readable_survey_columns(ctx):
-    api = ctx['api']
-    eid = ctx['evaluation']()['id']
-    sid_a = ctx['session'](eid, 'A')
-    api('PUT', f'/sessions/{sid_a}/survey', dict(V2, difficulty_steps=['choose_pdf', 'read_pdf'], actual_experience='=FORMULA', prompt_exposure='seen', prompt_timeliness=4, prompt_clarity=5))
-    sid_b = ctx['session'](eid, 'B')
-    api('PUT', f'/sessions/{sid_b}/survey', V1)
-    api('PUT', f'/evaluations/{eid}/survey', dict(
-        FINAL,
-        questionnaire_version='sus-vi-pilot-v2',
-        improvement_priority=['pdf', 'prompts'],
-        comments='Tot',
-    ))
-    admin(ctx)
-    exported = api('GET', '/admin/evaluations/export.csv')
-    rows = list(csv.DictReader(io.StringIO(exported.content.decode('utf-8-sig'))))
-    assert len(rows) == 1
-    row = rows[0]
-    assert row['Thứ tự A/B'] == 'A rồi B'
-    assert row['[Điều kiện A] Phiên bản khảo sát'] == 'session-pilot-v2'
-    assert row['[Điều kiện A] Bước gặp khó khăn (tối đa 3)'] == 'Chọn hoặc gắn PDF; Đọc PDF'
-    assert row['[Điều kiện A] Trải nghiệm thực tế'] == "'=FORMULA"
-    assert row['[Điều kiện A] Bạn đã thấy lời nhắc trong phiên này chưa?'] == 'Đã thấy'
-    assert row['[Điều kiện B] Phiên bản khảo sát'] == 'session-pilot-v1'
-    assert row['[Điều kiện B] Bạn cảm thấy phiền đến mức nào?'] == str(V1['answers']['annoyance'])
-    assert row['[Cuối buổi] Điểm SUS (0–100)'] == '100.0'
-    assert row['[Cuối buổi] SUS 1: Tôi muốn sử dụng hệ thống này thường xuyên.'] == '5'
-    assert row['[Cuối buổi] SUS 10: Tôi cần học nhiều thứ trước khi có thể sử dụng hệ thống.'] == '1'
-    assert row['[Cuối buổi] Ưu tiên cải thiện demo (tối đa 3)'] == 'Đọc và quản lý PDF; Lời nhắc'
-    assert row['[Cuối buổi] Nhận xét'] == 'Tot'
