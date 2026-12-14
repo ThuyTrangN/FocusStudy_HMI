@@ -45,6 +45,7 @@ function App() {
     [tab, setTab] = useState("dashboard"),
     [sid, setSid] = useState(""),
     [reportId, setReportId] = useState(""),
+    [surveyReturn,setSurveyReturn] = useState(""),
     [target, setTarget] = useState(null),
     [revision, setRevision] = useState(0),
     [busy, setBusy] = useState(false), [cameraSession, setCameraSession] = useState("");
@@ -61,7 +62,7 @@ function App() {
     setUser(null);
     setCameraSession(""); clearSetupRecovery(); clearEvaluationDrafts(); evaluationSelection.current = "";
     setSid("");
-    setReportId("");setAdminPage("overview");
+    setReportId("");setSurveyReturn("");setAdminPage("overview");
     setTarget(null);
     setTab("dashboard");
     remember("");
@@ -138,13 +139,13 @@ function App() {
   }
   function logout(){leaveStudy(async()=>{await request("/auth/logout",{method:"POST"});clear();setMessage("Đã đăng xuất.");});}
   function openSession(id,options={}){
-    const open=()=>{setCameraSession(options.cameraRequested?id:"");setSid(id);remember(id);setTab("study");};
+    const open=()=>{setSurveyReturn("");setCameraSession(options.cameraRequested?id:"");setSid(id);remember(id);setTab("study");};
     if(tab==="study"&&id!==sid)leaveStudy(open);else open();
   }
-  function openReport(id,options={}){leaveStudy(()=>{reportOrigin.current=tab;setReportId(id);setTab("reports");},options);}
+  function openReport(id,options={}){leaveStudy(()=>{setSurveyReturn("");reportOrigin.current=tab;setReportId(id);setTab("reports");},options);}
   function navigate(key){
-    if(key===tab)return;
-    leaveStudy(()=>{if(key==="admin")setAdminPage("overview");if(key==="reports")setReportId("");if(key==="evaluation")setTarget({evaluationId:evaluationSelection.current||undefined});setTab(key);});
+    if(key===tab){if(key==="reports"){setReportId("");setSurveyReturn("");setRevision(v=>v+1);}return;}
+    leaveStudy(()=>{setSurveyReturn("");if(key==="admin")setAdminPage("overview");if(key==="reports")setReportId("");if(key==="evaluation")setTarget({evaluationId:evaluationSelection.current||undefined});setTab(key);});
   }
   const content = <main id="main" tabIndex="-1" ref={heading} className={auth === "authenticated" ? "fs-main" : "auth-main"}>
     <p role="status" className="app-notice">{message}</p>{auth === "authenticated" && <ConnectionNotice/>}
@@ -155,8 +156,8 @@ function App() {
       {tab === "documents" && <DocumentsPanel/>}
       {tab === "settings" && <SettingsPanel user={user} onUser={updateUser} onLogout={logout} logoutBusy={busy}/>}
       {tab === "help" && <HelpPanel onNavigate={navigate}/>}
-      {tab === "evaluation" && <EvaluationPanel key={revision + ":" + (target?.sessionId || "")} userId={user.id} target={target||{evaluationId:evaluationSelection.current||undefined}} onSelection={id => { evaluationSelection.current=id; }} onOpenSession={(id,options={}) => { if(options.evaluationId){evaluationSelection.current=options.evaluationId;setTarget({evaluationId:options.evaluationId});}openSession(id,options); }} onReport={(id,eid) => { evaluationSelection.current=eid;setTarget({evaluationId:eid});openReport(id); }}/>}
-      {tab === "reports" && <ReportsPanel key={revision + ":" + reportId} initialSessionId={reportId} onBack={() => setTab(reportOrigin.current === "reports" ? "sessions" : reportOrigin.current)} onDeleted={id => { if (sid === id) { setSid(""); remember(""); setCameraSession(""); } }}/>}
+      {tab === "evaluation" && <>{surveyReturn&&<button type="button" className="report-survey-return" onClick={()=>{setTarget({evaluationId:evaluationSelection.current||undefined});setTab("reports");setSurveyReturn("");}}>Quay lại báo cáo phiên học</button>}<EvaluationPanel key={revision + ":" + (target?.sessionId || "")} userId={user.id} target={target||{evaluationId:evaluationSelection.current||undefined}} onSelection={id => { evaluationSelection.current=id; }} onOpenSession={(id,options={}) => { if(options.evaluationId){evaluationSelection.current=options.evaluationId;setTarget({evaluationId:options.evaluationId});}openSession(id,options); }} onReport={(id,eid) => { evaluationSelection.current=eid;setTarget({evaluationId:eid});openReport(id); }}/></>}
+      {tab === "reports" && <ReportsPanel key={revision + ":" + reportId} initialSessionId={reportId} onSurvey={(id,t)=>{if(!reportId)reportOrigin.current="history";evaluationSelection.current=t.evaluationId;setReportId(id);setTarget(t);setSurveyReturn(id);setTab("evaluation");}} onBack={() => {if(reportOrigin.current==="history")setReportId("");else setTab(reportOrigin.current === "reports" ? "sessions" : reportOrigin.current);}} onDeleted={id => { if (sid === id) { setSid(""); remember(""); setCameraSession(""); } }}/>}
       {tab === "admin" && user.role === "admin" && <AdminEvaluationPanel page={adminPage} onPage={setAdminPage} onAccessLost={async status => { setTab("dashboard"); if (status === 403) { await loadIdentity(); setMessage("Quyền quản trị không còn khả dụng. Dữ liệu quản trị đã được xóa khỏi giao diện."); } }}/>}
     </React.Fragment>}
   </main>;

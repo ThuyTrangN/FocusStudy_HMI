@@ -94,3 +94,24 @@
 @media(max-width:1050px) { .report-grid { grid-template-columns:minmax(0,1fr); } .report-secondary { grid-template-columns:1fr 1fr; align-items:start; } }
 @media(max-width:650px) { .history-summary { grid-template-columns:1fr; gap:11px; } .history-summary article { padding:16px; } .history-summary strong { font-size:1.15rem; } .history-filters label { min-width:calc(50% - 10px); } .history-goal-filter { flex-basis:100%!important; } .history-pagination { align-items:flex-start; justify-content:flex-start; } .history-pagination nav { flex-wrap:wrap; } .report-secondary { grid-template-columns:1fr; } .report-time-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .report-card { padding:16px; } .report-goal-title { flex-wrap:wrap; } .report-goal-title > div { min-width:70%; } .report-actions { margin-top:8px; } }
 .session-timeline .session_calibration{background:#b9b0df}
+
+.report-observation .report-time-grid{margin-top:0}
+.report-event-details{list-style:none;padding:0;display:grid;gap:12px}
+.report-event-details>li{border:1px solid #e1e9e4;border-radius:8px;padding:14px;overflow-wrap:anywhere;background:#fafcfb}
+.report-event-details p{margin:6px 0;color:#52675d}
+.report-events .history-table{min-width:590px}
+.report-events .history-table td:nth-child(2){white-space:normal}
+.report-events button[aria-pressed="true"]{background:#daf2e7;border-color:#95cbb8}
+.report-survey-return{margin:0 0 18px}
+.report-support h3{font-size:.82rem;margin:22px 0 12px}
+
+.report-reading-note{border-top:1px solid #e5ece7;margin-top:15px;padding-top:12px;font-size:.8rem;line-height:1.7;color:#52675d}
+.report-reading-note summary,.report-camera-details>summary{cursor:pointer;color:#176653;font-weight:600;padding:4px 0}
+.report-reading-note p{margin:10px 0}
+.report-camera-details{font-size:.85rem;line-height:1.7}
+.report-events .history-table{min-width:440px}
+.report-event-details>li{margin:0;padding:12px 14px}
+.report-event-details small{color:#52675d}
+.report-event-details .report-event-reason{color:#214b3f}
+
+.report-card .report-reading-note,.report-card .report-camera-details,.report-card .report-extra-events{border:0;border-top:1px solid #e5ece7;border-radius:0;background:transparent;box-shadow:none;padding:12px 0 0;margin:15px 0 0}.report-card .report-camera-details{border:0;padding:0;margin:0}
