@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { BarChart3, CheckCircle2, Coffee, Pause, Play, Plus, Square } from "lucide-react";
 import { ApiError } from "./api";
 import { useApiScope } from "./useApiScope";
 import {
@@ -283,7 +284,7 @@ export default function StudyPanel({
                   required
                 />
               </label>
-              <button className="primary">Tạo phiên học</button>
+              <button className="btn-soft-green"><Plus size={16} strokeWidth={2} aria-hidden="true" />Tạo phiên học</button>
             </fieldset>
             {uncertain && (
               <p role="alert">
@@ -324,18 +325,32 @@ export default function StudyPanel({
             </div>
           </div>
           <div className="actions">
-            {actions[snapshot.status].map((action) => (
-              <button
-                className={
-                  action === "start" || action === "resume" ? "primary" : ""
-                }
-                key={action}
-                disabled={busy || Boolean(pending)}
-                onClick={() => command(action)}
-              >
-                {actionNames[action]}
-              </button>
-            ))}
+            {actions[snapshot.status].map((action) => {
+              const tone = action === "start" || action === "resume" || action === "finish"
+                ? "btn-soft-green"
+                : action === "pause" || action === "break"
+                  ? "btn-soft-amber"
+                  : action === "cancel"
+                    ? "btn-soft-red"
+                    : "";
+              const ActionIcon = action === "start" || action === "resume" ? Play
+                : action === "pause" ? Pause
+                  : action === "break" ? Coffee
+                    : action === "finish" ? CheckCircle2
+                      : action === "cancel" ? Square
+                        : null;
+              return (
+                <button
+                  className={tone}
+                  key={action}
+                  disabled={busy || Boolean(pending)}
+                  onClick={() => command(action)}
+                >
+                  {ActionIcon && <ActionIcon size={16} strokeWidth={1.9} aria-hidden="true" />}
+                  {actionNames[action]}
+                </button>
+              );
+            })}
             {pending && (
               <button
                 disabled={busy}
@@ -350,7 +365,8 @@ export default function StudyPanel({
             >
               Danh sách phiên
             </button>
-            <button disabled={busy} onClick={() => onReport(snapshot.id)}>
+            <button className="btn-soft-blue" disabled={busy} onClick={() => onReport(snapshot.id)}>
+              <BarChart3 size={16} strokeWidth={1.9} aria-hidden="true" />
               Xem báo cáo phiên
             </button>
             {snapshot.evaluation_id && (

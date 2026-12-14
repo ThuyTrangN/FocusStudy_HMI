@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { Bell, BellOff, Video, VideoOff, Volume2, VolumeX, X } from "lucide-react";
 
 const id = () => globalThis.crypto?.randomUUID?.() ||
   "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, c => {
@@ -291,12 +292,12 @@ export default function WebcamSupport({ api, snapshot, onSnapshot }) {
     <h3 id="webcam-title">Webcam và nhắc học</h3>
     <p>Webcam chỉ bật khi bạn chọn. Hình được xử lý để lấy hướng đầu và mắt, không lưu ảnh/video. Dấu hiệu thiếu mặt hoặc tín hiệu lỗi sẽ không bị tính là mất tập trung.</p>
     <div className="webcam-controls">
-      {!camera && !opening ? <button className="primary" disabled={busy || snapshot.status !== "running"} onClick={startCamera}>Bật webcam</button>
-        : <button onClick={stopCamera}>{opening ? "Hủy mở webcam" : "Tắt webcam"}</button>}
+      {!camera && !opening ? <button className="btn-soft-green" disabled={busy || snapshot.status !== "running"} onClick={startCamera}><Video size={16} strokeWidth={1.9} aria-hidden="true" />Bật webcam</button>
+        : <button className="btn-soft-red" onClick={stopCamera}><VideoOff size={16} strokeWidth={1.9} aria-hidden="true" />{opening ? "Hủy mở webcam" : "Tắt webcam"}</button>}
       <button disabled={!camera || busy || Boolean(calibrating) || !models?.gaze?.ready} onClick={() => calibrate("gaze")}>{calibrating === "gaze" ? "Đang hiệu chỉnh mắt…" : "Hiệu chỉnh hướng mắt"}</button>
       <button disabled={!camera || busy || Boolean(calibrating) || !models?.head?.ready} onClick={() => calibrate("head")}>{calibrating === "head" ? "Đang hiệu chỉnh đầu…" : "Hiệu chỉnh hướng đầu"}</button>
-      <button onClick={() => toggleSupport()}>{snapshot.support.enabled ? "Tắt thông báo" : "Bật thông báo"}</button>
-      <button onClick={() => { setSound(x => !x); if (!audio.current && globalThis.AudioContext) audio.current = new AudioContext(); audio.current?.resume().catch(() => {}); }} aria-pressed={sound}>{sound ? "Tắt tiếng ting" : "Bật tiếng ting"}</button>
+      <button onClick={() => toggleSupport()}>{snapshot.support.enabled ? <BellOff size={16} strokeWidth={1.9} aria-hidden="true" /> : <Bell size={16} strokeWidth={1.9} aria-hidden="true" />}{snapshot.support.enabled ? "Tắt thông báo" : "Bật thông báo"}</button>
+      <button onClick={() => { setSound(x => !x); if (!audio.current && globalThis.AudioContext) audio.current = new AudioContext(); audio.current?.resume().catch(() => {}); }} aria-pressed={sound}>{sound ? <VolumeX size={16} strokeWidth={1.9} aria-hidden="true" /> : <Volume2 size={16} strokeWidth={1.9} aria-hidden="true" />}{sound ? "Tắt tiếng ting" : "Bật tiếng ting"}</button>
     </div>
     {snapshot.status !== "running" && <p className="muted">Bắt đầu phiên học để bật webcam.</p>}
     {models && (!models.head.ready || !models.gaze.ready) && <p role="alert">Model chưa sẵn sàng: đầu — {models.head.reason}; mắt — {models.gaze.reason}.</p>}
@@ -307,7 +308,7 @@ export default function WebcamSupport({ api, snapshot, onSnapshot }) {
         <p>Giữ đầu ổn định, chỉ di chuyển mắt theo chấm: {targetNames[targetView.name] || targetView.name}.</p>
         <p role="status">{targetView.samples}/{targetView.required} mẫu hợp lệ</p>
         <p>Giữ mắt ở chấm đến khi chuyển điểm. Nếu mẫu giảm, hệ thống đang bỏ mẫu chuyển động và chờ ánh nhìn ổn định.</p>
-        <button onClick={() => { cancelCalibration(); setCalibrationMessage("Đã hủy. Bạn có thể hiệu chỉnh lại."); }}>Hủy hiệu chỉnh</button>
+        <button className="btn-soft-red" onClick={() => { cancelCalibration(); setCalibrationMessage("Đã hủy. Bạn có thể hiệu chỉnh lại."); }}><X size={16} strokeWidth={2} aria-hidden="true" />Hủy hiệu chỉnh</button>
       </div>
       <span className="calibration-dot" style={{ left: `${targetView.position[0] * 100}%`, top: `${targetView.position[1] * 100}%` }} />
     </div>}

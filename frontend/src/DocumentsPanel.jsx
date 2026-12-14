@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { Trash2, Upload } from "lucide-react";
 import { useApiScope } from "./useApiScope";
 export default function DocumentsPanel({
   onAttach,
@@ -118,7 +119,7 @@ export default function DocumentsPanel({
               required
             />
           </label>
-          <button>{onAttach ? "Tải lên và gắn" : "Tải lên"}</button>
+          <button className="btn-soft-green"><Upload size={16} strokeWidth={1.9} aria-hidden="true" />{onAttach ? "Tải lên và gắn" : "Tải lên"}</button>
         </form>
         <form
           onSubmit={(e) => {
@@ -160,7 +161,7 @@ export default function DocumentsPanel({
                   >
                     Mở PDF
                   </a>
-                  <button onClick={() => remove(d)}>Xóa khỏi thư viện</button>
+                  <button className="btn-soft-red" onClick={() => remove(d)}><Trash2 size={16} strokeWidth={1.9} aria-hidden="true" />Xóa khỏi thư viện</button>
                 </>
               )}
             </li>
