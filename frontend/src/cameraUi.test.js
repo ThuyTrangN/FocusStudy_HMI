@@ -11,3 +11,9 @@ test("unknown model and calibration diagnostics never expose backend paths",()=>
   assert.equal(modelDetail({ready:false,reason:"asset_missing: D:/private/model"}),"Chưa có tệp mô hình.");
   assert.equal(resultReasons({reasons:["D:/private/model"]}),"Mẫu chưa đáp ứng kiểm tra của máy chủ");
 });
+
+test("gaze failure identifies only known edges and gives retry instructions",()=>{
+  const value=resultReasons({reasons:["screen_edges_not_separated"],quality:{failed_edges:["left","down","/private/path"]}});
+  assert.match(value,/trái, dưới/);assert.ok(!value.includes("/private/path"));
+  assert.match(resultReasons({reasons:["verification_target_missed"]}),/chấm kiểm tra/);
+});

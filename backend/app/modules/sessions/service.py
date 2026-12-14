@@ -122,6 +122,7 @@ def build_snapshot(
         evaluation_id=UUID(session.evaluation_id) if session.evaluation_id else None,
         status=session.status,  # type: ignore
         state_version=session.state_version,
+        calibration_active=any(iv.kind == "calibration" and iv.ended_at is None for iv in intervals) and session.status == "running",
         active_ms=active_ms,
         paused_ms=paused_ms,
         break_ms=break_ms,
@@ -551,7 +552,11 @@ def dashboard(
 def snapshot(sid: UUID, user: UserModel, db: Session) -> SessionSnapshot:
     """Retrieve full detail snapshot for a session."""
     repo = Repository(db)
+    repo.begin_write()
     session = _require_session(repo, sid, user)
+    from .auto_finish import finish_due
+    if finish_due(db, session):
+        db.commit()
 
     now = datetime.now(timezone.utc)
     intervals = repo.get_intervals(session.id)
@@ -589,6 +594,11 @@ def execute_lifecycle_command(
             code="COMMAND_PAYLOAD_MISMATCH",
             message="event_id da ton tai nhung noi dung payload khac.",
         )
+
+    from .auto_finish import finish_due
+    if finish_due(db, session):
+        db.commit()
+        return snapshot(sid, user, db)
 
     # 2. Version check (optimistic concurrency control)
     validate_version(body.expected_state_version, session.state_version)

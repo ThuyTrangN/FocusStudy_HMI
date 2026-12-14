@@ -66,3 +66,24 @@ def test_default_duration_and_terminal_cleanup(auth_client, action):
     assert auth_client.post(path + '/break', json=body).json() == b
     end = auth_client.post(path + '/' + action, json=command(b)).json()
     assert end['break_ends_at'] is None and end['break_remaining_ms'] is None
+
+
+def test_pause_break_closes_interval_and_clears_deadline(auth_client):
+    client = auth_client
+    running = start(client)
+    path = f'/api/v1/sessions/{running["id"]}'
+    resting = client.post(path + '/break', json=command(running)).json()
+    body = command(resting)
+    response = client.post(path + '/pause', json=body)
+    assert response.status_code == 200, response.text
+    paused = response.json()
+    assert paused['status'] == 'paused'
+    assert paused['break_remaining_ms'] is None and paused['break_ends_at'] is None
+    assert paused['active_ms'] == resting['active_ms']
+    assert client.post(path + '/pause', json=body).json() == paused
+    later = client.get(path).json()
+    assert later['active_ms'] == paused['active_ms']
+    assert later['break_ms'] == paused['break_ms']
+    resumed = client.post(path + '/resume', json=command(later)).json()
+    assert resumed['status'] == 'running'
+    assert resumed['break_ms'] == paused['break_ms']

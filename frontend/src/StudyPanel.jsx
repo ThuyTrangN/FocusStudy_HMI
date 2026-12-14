@@ -97,7 +97,7 @@ export default function StudyPanel({ sessionId, userId, cameraRequested = false,
     lock.current=true;setBusy(true);stopCamera();
     try{
       let s=await api("/sessions/"+sessionId);accept(s);
-      if(s.status!=="running"){leaveAttempt.current=null;return;}
+      if(!["running","break"].includes(s.status)){leaveAttempt.current=null;return;}
       const body=leaveAttempt.current||commandBody(s);leaveAttempt.current=body;
       try{
         const paused=await api(`/sessions/${sessionId}/pause`,"POST",body);
@@ -107,13 +107,20 @@ export default function StudyPanel({ sessionId, userId, cameraRequested = false,
         // A lost successful response must not keep the user trapped or create
         // another lifecycle event. Read before an explicit retry.
         try{s=await api("/sessions/"+sessionId);accept(s);}catch{throw new Error("Chưa xác nhận được phiên đã tạm dừng. Kiểm tra kết nối rồi thử rời màn học lại.");}
-        if(s.status==="running")throw new Error("Chưa tạm dừng được phiên. Bạn vẫn ở màn học; kiểm tra kết nối rồi thử lại.");
+        if(["running","break"].includes(s.status))throw new Error("Chưa tạm dừng được phiên. Bạn vẫn ở màn học; kiểm tra kết nối rồi thử lại.");
         leaveAttempt.current=null;
       }
       onChanged?.();
     }finally{lock.current=false;if(alive())setBusy(false);}
   };
   useEffect(()=>{registerLeave?.(()=>leaveHandler.current());return()=>registerLeave?.(null);},[registerLeave]);
+  useEffect(() => {
+    if (snapshot?.status !== "running") return;
+    if (studyRemaining(snapshot, received, now) === 0 && !lock.current && !pending) {
+      stopCamera();
+      run(async () => { const value = await api("/sessions/" + sessionId); accept(value); });
+    }
+  }, [snapshot?.status, now, received, pending]);
   const tracking = useInteractionTracking({ sessionId, snapshot });
   const terminal = snapshot && ["completed", "cancelled"].includes(snapshot.status);
   const remaining = snapshot ? studyRemaining(snapshot, received, now) : 0, rest = snapshot ? breakRemaining(snapshot, received, now) : null;
@@ -130,9 +137,9 @@ export default function StudyPanel({ sessionId, userId, cameraRequested = false,
       <p className="workspace-tracking" aria-label="Trạng thái thu tương tác">{tracking.message} PDF hoặc tab riêng không được quan sát đầy đủ.</p>
     </div><aside className="workspace-sidebar"><article className="fs-card workspace-timer"><p className="timer-label">{snapshot.status === "break" ? "THỜI GIAN NGHỈ" : "THỜI GIAN CÒN LẠI"}</p><div className="workspace-clock"><strong aria-label={snapshot.status === "break" ? "Thời gian nghỉ còn lại" : "Thời gian học còn lại"}>{snapshot.status === "break" ? rest === null ? "— : —" : timerText(rest) : timerText(remaining)}</strong><small>Phiên {Math.round(snapshot.planned_duration_ms / 60000)} phút</small></div><progress max={snapshot.status === "break" ? snapshot.break_duration_ms || 1 : snapshot.planned_duration_ms} value={snapshot.status === "break" ? rest || 0 : remaining} aria-label={snapshot.status === "break" ? "Tiến độ nghỉ" : "Thời gian học còn lại"}/>
       {snapshot.status === "break" && <div className="break-note"><Icon name="clock"/><div><strong>{rest === 0 ? "Đã hết thời gian nghỉ" : "Một chút nghỉ ngơi cho bạn"}</strong><p>{rest === null ? "Phiên nghỉ cũ chưa ghi nhận kế hoạch đếm ngược. Thời gian nghỉ thực tế vẫn được tính riêng." : rest === 0 ? "Chọn Tiếp tục học khi bạn sẵn sàng." : "Thư giãn, hít thở và sẵn sàng quay lại học."}</p></div></div>}
-      {snapshot.status === "running" && remaining === 0 && <p className="timer-end-note">Đã đủ thời lượng dự kiến. Bạn có thể học tiếp hoặc kết thúc phiên.</p>}
+      {snapshot.status === "running" && remaining === 0 && <p className="timer-end-note">Đã hết thời gian học. Đang xác nhận kết thúc phiên với máy chủ.</p>}
       {!terminal && <div className="workspace-lifecycle">{actions[snapshot.status].includes("start") && <button className="primary wide" disabled={busy || Boolean(pending)} onClick={() => command("start")}><Icon name="play"/>Bắt đầu học</button>}{actions[snapshot.status].includes("pause") && <button className="primary wide" disabled={busy || Boolean(pending)} onClick={() => command("pause")}><span aria-hidden="true">Ⅱ</span> Tạm dừng</button>}{actions[snapshot.status].includes("resume") && <button className="primary wide" disabled={busy || Boolean(pending)} onClick={() => command("resume")}><Icon name="play"/>Tiếp tục học</button>}<div>{actions[snapshot.status].includes("break") && <button ref={breakTrigger} disabled={busy || Boolean(pending)} onClick={() => breakDialog.current.showModal()}><Icon name="clock" size={16}/>Nghỉ một chút</button>}{actions[snapshot.status].includes("finish") && <button className="danger-outline" ref={finishTrigger} disabled={busy || Boolean(pending)} onClick={() => finishDialog.current.showModal()}>Kết thúc</button>}</div></div>}
-      <small className="workspace-elapsed">Đã học <span aria-label="Thời gian học">{clock(elapsed(snapshot, received, now))}</span> · Tạm dừng {clock(snapshot.paused_ms)} · Nghỉ {clock(snapshot.break_ms)}</small>
+      {snapshot.calibration_active && <p role="status" className="timer-end-note">Đang thu mẫu hiệu chỉnh — không tính vào thời gian học.</p>}<small className="workspace-elapsed">Đã học <span aria-label="Thời gian học">{clock(elapsed(snapshot, received, now))}</span> · Tạm dừng {clock(snapshot.paused_ms)} · Nghỉ {clock(snapshot.break_ms)}</small>
       {pending && <div className="command-uncertain" role="alert"><p>Chưa xác nhận kết quả. Giữ trạng thái cuối đã biết; thử lại dùng đúng mã lệnh cũ.</p><button disabled={busy} onClick={() => command(pending.action, true)}>Thử lại: {actionNames[pending.action]}</button></div>}
       {terminal && <p>Phiên đã kết thúc. PDF được giữ ở chế độ chỉ xem.</p>}</article>
       {cameraRequested && snapshot.status === "running" && <p className="camera-request-note">Bạn đã chọn dùng camera. Bấm Bật webcam bên dưới khi sẵn sàng cấp quyền.</p>}<WebcamSupport key={snapshot.id} userId={userId} api={api} snapshot={snapshot} onSnapshot={accept}/><article className="workspace-goal"><Icon name="target" size={25}/><div><h3>Mục tiêu phiên học</h3><p>{snapshot.goal}</p></div></article><div className="workspace-secondary"><button onClick={onSessions}>Danh sách phiên</button><button disabled={busy} onClick={() => onReport(snapshot.id)}>Xem báo cáo phiên</button>{!terminal && <button disabled={busy || Boolean(pending)} onClick={() => { if (window.confirm("Hủy phiên học này? PDF trong thư viện vẫn được giữ.")) command("cancel"); }}>Hủy phiên</button>}{snapshot.evaluation_id && <button disabled={busy} onClick={() => onEvaluation({ evaluationId: snapshot.evaluation_id, sessionId: snapshot.id, openSurvey: snapshot.status === "completed" })}>{snapshot.status === "completed" ? "Điền / xem khảo sát sau phiên" : "Về buổi đánh giá"}</button>}</div></aside></div>

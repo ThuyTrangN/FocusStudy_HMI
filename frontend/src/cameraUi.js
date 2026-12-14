@@ -9,7 +9,16 @@ const reasons = {
   cancelled_by_user: "Lượt hiệu chỉnh đã hủy",
 };
 export const resultLabel = result => ({ valid: "Đã đạt", failed: "Chưa đạt", collecting: "Đang thu mẫu", invalidated: "Cần hiệu chỉnh lại", cancelled: "Đã hủy", error: "Chưa kiểm tra được" }[result?.status] || "Chưa thực hiện");
-export const resultReasons = result => (result?.reasons || []).map(r => reasons[r] || "Mẫu chưa đáp ứng kiểm tra của máy chủ").join("; ");
+export function resultReasons(result) {
+  const text = (result?.reasons || []).map(r => reasons[r] || "Mẫu chưa đáp ứng kiểm tra của máy chủ").join("; ");
+  const edges = result?.quality?.failed_edges;
+  if (result?.reasons?.includes("screen_edges_not_separated") && Array.isArray(edges)) {
+    const names = edges.filter(e => ["left", "right", "up", "down"].includes(e)).map(e => targetNames[e]);
+    if (names.length) return `${text}: ${names.join(", ")}. Giữ đầu ổn định, nhìn đúng chấm đến khi tự chuyển điểm; để mắt đủ sáng và không bị che.`;
+  }
+  if (result?.reasons?.includes("verification_target_missed")) return `${text}. Nhìn vào chấm kiểm tra đến khi thu đủ mẫu, giữ đầu ở vị trí ban đầu.`;
+  return text;
+}
 export function modelLabel(model, error = false) { return error ? "Chưa kiểm tra được" : !model ? "Đang kiểm tra" : model.ready ? "Sẵn sàng" : "Chưa sẵn sàng"; }
 export function modelDetail(model) {
   if (!model || model.ready) return "";

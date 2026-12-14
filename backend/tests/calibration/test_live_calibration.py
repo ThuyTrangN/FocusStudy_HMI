@@ -256,3 +256,20 @@ def test_shared_coverage_cutoff_invalid_stream_gap_and_pause(calibration_db):
         assert sum((b - a for a, b in data.head_ranges), timedelta()) == timedelta(seconds=2)
         assert sum((b - a for a, b in data.gaze_ranges), timedelta()) == timedelta(seconds=1)
         assert coverage.get_coverage(uuid4(), end) is None
+
+
+def test_failed_edge_diagnostics_are_persisted_without_accepting_bad_calibration(calibration_db):
+    engine, sid, clock = calibration_db
+    run, stream = collect_screen(sid, clock)
+    # Simulate stable but insufficient movement toward the left edge.
+    for sample in service._runs[(sid, run.id)].samples['left']:
+        sample.gaze.yaw_deg = -2
+    with Session(engine) as db:
+        result = service.finish(sid, run.id, db, 1)
+        assert result.status == 'failed' and result.baseline is None
+        assert result.reasons == ['screen_edges_not_separated']
+        assert result.quality['failed_edges'] == ['left']
+        assert result.quality['edge_margins_deg']['left'] == 2
+        saved = service.finish(sid, run.id, db, 1)
+        assert saved.quality['target_medians_deg']['left']['yaw'] == -2
+        assert saved.quality['min_edge_margin_deg'] == 5

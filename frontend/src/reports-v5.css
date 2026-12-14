@@ -93,3 +93,4 @@
 .report-coverage-branch > p { font-size:.78rem; }
 @media(max-width:1050px) { .report-grid { grid-template-columns:minmax(0,1fr); } .report-secondary { grid-template-columns:1fr 1fr; align-items:start; } }
 @media(max-width:650px) { .history-summary { grid-template-columns:1fr; gap:11px; } .history-summary article { padding:16px; } .history-summary strong { font-size:1.15rem; } .history-filters label { min-width:calc(50% - 10px); } .history-goal-filter { flex-basis:100%!important; } .history-pagination { align-items:flex-start; justify-content:flex-start; } .history-pagination nav { flex-wrap:wrap; } .report-secondary { grid-template-columns:1fr; } .report-time-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .report-card { padding:16px; } .report-goal-title { flex-wrap:wrap; } .report-goal-title > div { min-width:70%; } .report-actions { margin-top:8px; } }
+.session-timeline .session_calibration{background:#b9b0df}

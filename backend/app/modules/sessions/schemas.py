@@ -51,6 +51,7 @@ class SessionSnapshot(CreateSession):
     id: UUID
     status: Status
     state_version: NonNegativeInt
+    calibration_active: bool = False
     active_ms: NonNegativeInt
     paused_ms: NonNegativeInt
     break_ms: NonNegativeInt

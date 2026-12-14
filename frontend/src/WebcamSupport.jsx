@@ -12,7 +12,7 @@ export default function WebcamSupport({ api, snapshot, onSnapshot, userId }) {
   const video = useRef(null), canvas = useRef(null), stream = useRef(null), socket = useRef(null), audio = useRef(null), frameTimer = useRef(null), frameInFlight = useRef(false), sentAt = useRef(0), frameId = useRef(0);
   const mounted = useRef(true), generation = useRef(0), openingLock = useRef(false), supportLock = useRef(false), seenPrompts = useRef(new Set()), latest = useRef(snapshot), soundRef = useRef(sound);
   latest.current = snapshot; soundRef.current = sound;
-  const calibration = useCalibration({ api, snapshot, available: camera && socketState === "connected", onCancelFailure: () => { stopCamera(); setError("Camera đã tắt vì chưa xác nhận hủy hiệu chỉnh trên máy chủ. Kiểm tra kết nối trước khi thử lại."); } });
+  const calibration = useCalibration({ api, snapshot, onTiming: async()=>{const value=await api("/sessions/"+snapshot.id);if(mounted.current && latest.current.id===value?.id)onSnapshot(value);}, available: camera && socketState === "connected", onCancelFailure: () => { stopCamera(); setError("Camera đã tắt vì chưa xác nhận hủy hiệu chỉnh trên máy chủ. Kiểm tra kết nối trước khi thử lại."); } });
   const sid = snapshot.id;
   const current = epoch => mounted.current && generation.current === epoch && latest.current.id === sid;
   function releaseMedia() {
@@ -60,9 +60,9 @@ export default function WebcamSupport({ api, snapshot, onSnapshot, userId }) {
           if (!current(epoch) || socket.current !== ws || s.status !== "running" || document.hidden || ws.readyState !== WebSocket.OPEN || !v?.videoWidth || !c) return;
           if (frameInFlight.current) { if (Date.now() - sentAt.current > 10000) { stopCamera(); setError("Xử lý camera quá lâu. Camera đã tắt; bạn có thể thử lại."); } return; }
           try {
-            c.width = 320; c.height = Math.max(180, Math.round(320 * v.videoHeight / v.videoWidth));
+            c.width = Math.min(640, v.videoWidth); c.height = Math.max(1, Math.round(c.width * v.videoHeight / v.videoWidth));
             c.getContext("2d", { alpha: false }).drawImage(v, 0, 0, c.width, c.height);
-            ws.send(JSON.stringify({ type: "frame", frame_id: frameId.current++, captured_at_ms: Date.now(), state_version: s.state_version, image_base64: c.toDataURL("image/jpeg", .72).split(",")[1] }));
+            ws.send(JSON.stringify({ type: "frame", frame_id: frameId.current++, captured_at_ms: Date.now(), state_version: s.state_version, image_base64: c.toDataURL("image/jpeg", .85).split(",")[1] }));
             frameInFlight.current = true; sentAt.current = Date.now();
           } catch { stopCamera(); setError("Chưa gửi được khung hình. Kiểm tra kết nối rồi thử lại."); }
         }, 1000);

@@ -139,7 +139,7 @@ class SessionIntervalModel(Base):
     session: Mapped["StudySessionModel"] = relationship("StudySessionModel", back_populates="intervals")
 
     __table_args__ = (
-        CheckConstraint("kind IN ('active', 'paused', 'break')", name="chk_session_intervals_kind"),
+        CheckConstraint("kind IN ('active', 'paused', 'break', 'calibration')", name="chk_session_intervals_kind"),
         CheckConstraint("ended_at IS NULL OR ended_at >= started_at", name="chk_session_intervals_time_order"),
         Index(
             "uix_session_intervals_open",

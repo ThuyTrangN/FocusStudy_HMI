@@ -25,7 +25,7 @@ export const actionNames = {
 export function elapsed(snapshot, receivedAt, now) {
   return (
     snapshot.active_ms +
-    (snapshot.status === "running" ? Math.max(0, now - receivedAt) : 0)
+    (snapshot.status === "running" && !snapshot.calibration_active ? Math.max(0, now - receivedAt) : 0)
   );
 }
 export function clock(ms) {
