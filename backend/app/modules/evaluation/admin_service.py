@@ -146,22 +146,133 @@ def summary(db, filters):
         session_surveys_by_version=dict(session_versions),final_surveys_by_version=dict(final_versions),sus_by_version=sus_groups)
 
 
+def _join_list(value):
+    if isinstance(value, list):
+        return "; ".join(str(v) for v in value)
+    return value
+
+
+def _session_csv_headers(cond_key):
+    p = f"cond_{cond_key}_"
+    return [
+        p + "session_id",
+        p + "status",
+        p + "started_at_utc",
+        p + "ended_at_utc",
+        p + "planned_duration_min",
+        p + "survey_status",
+        p + "questionnaire_version",
+        p + "survey_submitted_at_utc",
+        p + "annoyance",
+        p + "helpfulness",
+        p + "control",
+        p + "self_reported_focus",
+        p + "difficulty_steps",
+        p + "actual_experience",
+        p + "expected_experience",
+        p + "prompt_exposure",
+        p + "prompt_timeliness",
+        p + "prompt_clarity",
+    ]
+
+
+def _session_csv_cells(session):
+    if session is None:
+        return [None] * 18
+    payload = session.survey.payload if isinstance(session.survey.payload, dict) else {}
+    answers = payload.get("answers") if isinstance(payload.get("answers"), dict) else {}
+    duration_min = (
+        round(session.planned_duration_ms / 60000, 2)
+        if isinstance(session.planned_duration_ms, (int, float))
+        else None
+    )
+    return [
+        session.id,
+        session.status,
+        session.started_at,
+        session.ended_at,
+        duration_min,
+        session.survey.status,
+        session.survey.questionnaire_version,
+        session.survey.submitted_at,
+        answers.get("annoyance"),
+        answers.get("helpfulness"),
+        answers.get("control"),
+        answers.get("self_reported_focus"),
+        _join_list(payload.get("difficulty_steps")),
+        payload.get("actual_experience"),
+        payload.get("expected_experience"),
+        payload.get("prompt_exposure"),
+        payload.get("prompt_timeliness"),
+        payload.get("prompt_clarity"),
+    ]
+
+
 def export_csv(db, filters):
     # scope() materializes bounded current rows under one SQLite read transaction.
-    items,as_of,*_ = scope(db, filters)
+    items, as_of, *_ = scope(db, filters)
     out = io.StringIO(newline="")
     writer = csv.writer(out)
-    writer.writerow(["evaluation_id","participant_code","created_at_utc","order","protocol_version","status",
-        "pair_complete","final_submitted","consent_status","consent_version","consented_at_utc",
-        "final_questionnaire_version","sus_status","sus_score_0_100","sus_answers_json",
-        "final_survey_json","sessions_current_json","created_cutoff_utc"])
+    headers = [
+        "evaluation_id",
+        "participant_code",
+        "created_at_utc",
+        "order",
+        "protocol_version",
+        "status",
+        "pair_complete",
+        "final_submitted",
+        "consent_status",
+        "consent_version",
+        "consented_at_utc",
+        *_session_csv_headers("a"),
+        *_session_csv_headers("b"),
+        "final_survey_status",
+        "final_questionnaire_version",
+        "final_submitted_at_utc",
+        "sus_status",
+        "sus_score_0_100",
+        *(f"sus_q{i}" for i in range(1, 11)),
+        "final_improvement_priority",
+        "final_comments",
+        "created_cutoff_utc",
+        "sus_answers_json",
+        "final_survey_json",
+        "sessions_current_json",
+    ]
+    writer.writerow(headers)
     for item in items:
         final = item.final_survey
-        fields = [item.id,item.participant_code,item.created_at,item.order,item.protocol_version,item.status,
-            item.pair_complete,item.final_submitted,item.consent_status,item.consent_version,item.consented_at,
-            final.questionnaire_version,item.sus.status,item.sus.score,
-            json.dumps((final.payload or {}).get("sus_answers"),ensure_ascii=False),
-            json.dumps(final.payload,ensure_ascii=False),
-            json.dumps([s.model_dump(mode="json") for s in item.sessions],ensure_ascii=False),as_of.isoformat()]
+        final_payload = final.payload if isinstance(final.payload, dict) else {}
+        sus_raw = final_payload.get("sus_answers")
+        sus_items = sus_raw if isinstance(sus_raw, list) and len(sus_raw) == 10 else [None] * 10
+        by_cond = {s.condition: s for s in item.sessions}
+        fields = [
+            item.id,
+            item.participant_code,
+            item.created_at,
+            item.order,
+            item.protocol_version,
+            item.status,
+            item.pair_complete,
+            item.final_submitted,
+            item.consent_status,
+            item.consent_version,
+            item.consented_at,
+            *_session_csv_cells(by_cond.get("A")),
+            *_session_csv_cells(by_cond.get("B")),
+            final.status,
+            final.questionnaire_version,
+            final.submitted_at,
+            item.sus.status,
+            item.sus.score,
+            *sus_items,
+            _join_list(final_payload.get("improvement_priority")),
+            final_payload.get("comments"),
+            as_of.isoformat(),
+            json.dumps(final_payload.get("sus_answers"), ensure_ascii=False),
+            json.dumps(final.payload, ensure_ascii=False),
+            json.dumps([s.model_dump(mode="json") for s in item.sessions], ensure_ascii=False),
+        ]
         writer.writerow([safe(value) for value in fields])
     return out.getvalue().encode("utf-8-sig")

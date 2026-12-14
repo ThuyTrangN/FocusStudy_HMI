@@ -178,3 +178,34 @@ def test_dates_exact_duplicate_participant_and_private_pdf(ctx):
     assert [r['id'] for r in api('GET',url).json()['items']]==[first]
     api('GET',f'/documents/{did}/file',status=404)
     api('GET',f'/documents/{did}',status=404)
+
+
+def test_csv_export_flattens_readable_survey_columns(ctx):
+    api = ctx['api']
+    eid = ctx['evaluation']()['id']
+    sid_a = ctx['session'](eid, 'A')
+    api('PUT', f'/sessions/{sid_a}/survey', dict(V2, difficulty_steps=['choose_pdf', 'read_pdf'], actual_experience='=FORMULA'))
+    sid_b = ctx['session'](eid, 'B')
+    api('PUT', f'/sessions/{sid_b}/survey', V1)
+    api('PUT', f'/evaluations/{eid}/survey', dict(
+        FINAL,
+        questionnaire_version='sus-vi-pilot-v2',
+        improvement_priority=['pdf', 'prompts'],
+        comments='Tot',
+    ))
+    admin(ctx)
+    exported = api('GET', '/admin/evaluations/export.csv')
+    rows = list(csv.DictReader(io.StringIO(exported.content.decode('utf-8-sig'))))
+    assert len(rows) == 1
+    row = rows[0]
+    assert row['cond_a_session_id'] == sid_a
+    assert row['cond_a_questionnaire_version'] == 'session-pilot-v2'
+    assert row['cond_a_difficulty_steps'] == 'choose_pdf; read_pdf'
+    assert row['cond_a_actual_experience'] == "'=FORMULA"
+    assert row['cond_b_session_id'] == sid_b
+    assert row['cond_b_questionnaire_version'] == 'session-pilot-v1'
+    assert row['cond_b_annoyance'] == str(V1['answers']['annoyance'])
+    assert row['final_survey_status'] == 'available'
+    assert row['sus_q1'] == '5' and row['sus_q2'] == '1' and row['sus_q10'] == '1'
+    assert row['final_improvement_priority'] == 'pdf; prompts'
+    assert row['final_comments'] == 'Tot'
