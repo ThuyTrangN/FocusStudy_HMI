@@ -205,6 +205,9 @@ def test_websocket_screen_calibration_to_report(client, monkeypatch):
             assert msg["type"] == "signal", msg
             return msg["payload"]
 
+        # Keep the initial active interval nonzero. Equal timestamps make the
+        # database's UUID tie-breaker reorder it with the calibration interval.
+        clock.ms += 10
         run = c.post(url + "/calibrations", json=dict(cmd(1), branch="gaze", profile="screen")).json()
         base = url + "/calibrations/" + run["id"]
         for label, values in zip(run["steps"], [(0, 0), (-12, 0), (12, 0), (0, 12), (0, -12), (6, 6)], strict=True):
