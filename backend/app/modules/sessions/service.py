@@ -122,7 +122,7 @@ def build_snapshot(
         evaluation_id=UUID(session.evaluation_id) if session.evaluation_id else None,
         status=session.status,  # type: ignore
         state_version=session.state_version,
-        calibration_active=any(iv.kind == "calibration" and iv.ended_at is None for iv in intervals) and session.status == "running",
+        calibration_active=(bool(session.calibration_hold) or any(iv.kind == "calibration" and iv.ended_at is None for iv in intervals)) and session.status == "running",
         active_ms=active_ms,
         paused_ms=paused_ms,
         break_ms=break_ms,
@@ -192,6 +192,8 @@ def create(body: CreateSession, user: UserModel, db: Session) -> SessionSnapshot
         # the same baseline support prompts.
         support_enabled = 1
         support_record = repo.get_or_create_support_state(session_id, enabled=support_enabled)
+        from ..reports.provenance import capture_config
+        capture_config(db,study_session,now)
 
         db.commit()
     except IntegrityError:
@@ -604,7 +606,7 @@ def execute_lifecycle_command(
     validate_version(body.expected_state_version, session.state_version)
 
     # 3. State transition rule check
-    next_status = validate_transition(session.status, action)
+    next_status = "running" if action == "resume" and session.status == "running" and session.calibration_hold else validate_transition(session.status, action)
 
     # 4. Timer interval handling
     now = datetime.now(timezone.utc)
@@ -625,6 +627,9 @@ def execute_lifecycle_command(
         repo.create_interval(session.id, "active", now)
     elif action in ("finish", "cancel"):
         session.ended_at = now
+        session.end_reason = "user_finish" if action == "finish" else "user_cancel"
+        from ..reports.audit import close_session
+        close_session(db,session.id,now)
         repo.close_open_interval(session.id, now)
 
     if next_status != "break":
@@ -635,6 +640,8 @@ def execute_lifecycle_command(
         from . import camera_history
         camera_history.close(db, session.id, action, now=now)
 
+    # Lifecycle commands end a calibration workspace hold explicitly.
+    session.calibration_hold = 0
     # 5. Apply state changes
     session.status = next_status
     session.state_version += 1

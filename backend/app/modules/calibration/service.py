@@ -399,3 +399,9 @@ def _gaze_values(state: _Verification) -> tuple[float, float, int] | tuple[float
         return center
     return (*center, GazeBounds(float(b["left_yaw_deg"]), float(b["right_yaw_deg"]),
                                 float(b["down_pitch_deg"]), float(b["up_pitch_deg"])))
+
+
+def applied_versions(sid: UUID) -> dict[str,int | None]:
+    """Identity only; no biometric baseline. Read before acquiring a DB writer."""
+    with _lock:
+        return {branch:state.version if (state:=_usable(sid,branch)) else None for branch in ('head','gaze')}

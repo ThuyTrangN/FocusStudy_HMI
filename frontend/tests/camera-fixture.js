@@ -18,11 +18,14 @@ const targets=['center','left','right','up','down','verify'];
 const positions=options.positions||{center:[.5,.5],left:[.05,.5],right:[.95,.5],up:[.5,.05],down:[.5,.95],verify:[.725,.275]};
 let polls={},runs={},run=0;
 async function api(path,method='GET',body){window.calls.push({path,method,body});
+ if(path.endsWith('/calibration-workspace')){window.snapshot={...window.snapshot,calibration_active:true};return window.snapshot;}
+ if(path.endsWith('/pause')){window.snapshot={...window.snapshot,status:'paused',calibration_active:false,state_version:window.snapshot.state_version+1};return window.snapshot;}
  if(path==='/models/status'){if(options.modelError)throw new Error('offline');return {head:{ready:options.headReady!==false,reason:'asset_missing: secret-path'},gaze:{ready:options.gazeReady!==false,reason:'dependency internal'}};}
  if(path.endsWith('/support')){window.trace.push('support-request');if(options.offError)throw new Error('offline');return {...window.snapshot,state_version:window.snapshot.state_version+1,support:{enabled:body.enabled}};}
  if(path.endsWith('/shown')){if(options.shownError)throw new Error('offline');return {};}
  if(path.endsWith('/feedback')){window.trace.push('feedback-request');if(options.feedbackError)throw new Error('offline');return {snapshot:body.choice==='take_break'?{...window.snapshot,status:'break',state_version:window.snapshot.state_version+1}:window.snapshot,effects:{close_camera:['take_break','studying_elsewhere'].includes(body.choice)}};}
  if(path.endsWith('/rating')){if(options.ratingError)throw new Error('offline');return {helpful:body.helpful};}
+ if(path==='/sessions/'+window.snapshot.id)return window.snapshot;
  if(path.endsWith('/calibrations/current'))return window.results;
  if(path.endsWith('/calibrations')){if(options.slowBegin)await new Promise(resolve=>window.finishBegin=resolve);const id='run-'+(++run);runs[id]=body.branch;return {id,steps:body.branch==='gaze'?targets:['center'],positions};}
  if(path.endsWith('/target')){const n=polls[path+body.target_id]=(polls[path+body.target_id]||0)+1;return {samples:options.noSamples?0:n===1?0:(options.required||5),required:options.required||5};}

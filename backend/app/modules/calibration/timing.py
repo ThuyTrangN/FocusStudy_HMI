@@ -27,7 +27,7 @@ def end(db,sid,cid,now=None):
     row.ended_at=max(ensure_utc(row.started_at),now)
     session=db.get(StudySessionModel,str(sid),populate_existing=True)
     if session and session.status=='running':
-        db.add(SessionIntervalModel(id=str(uuid4()),session_id=str(sid),kind='active',started_at=row.ended_at))
+        db.add(SessionIntervalModel(id=str(uuid4()),session_id=str(sid),kind='paused' if session.calibration_hold else 'active',started_at=row.ended_at))
     db.flush()
 
 def expire(db,session,now):

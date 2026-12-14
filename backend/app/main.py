@@ -1,3 +1,4 @@
+import backend.app.modules.reports.audit  # register audit mapping
 """FocusStudy Backend Application Entrypoint.
 
 Configures FastAPI lifespan, database engine, error handlers, and includes
