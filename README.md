@@ -2,8 +2,6 @@
 
 Web app hỗ trợ tự học với webcam tùy chọn, tín hiệu hướng đầu/hướng mắt, thông báo hỗ trợ và báo cáo theo phiên.
 
-Đánh giá hiện trạng theo góp ý giảng viên và kế hoạch hoàn thiện: [đối chiếu code main ngày 14/12/2026](docs/review-plan-feedback-20261214.md).
-
 ## Chạy web với webcam trên Windows
 
 Cần Git, Python 3.11, Node.js 22 kèm npm và webcam. Lấy hai file model từ nhóm và đặt chúng tại `models/L2CSNet_gaze360.pkl` và `models/face_landmarker.task` trong thư mục gốc dự án.

@@ -1,11 +1,3 @@
-# Trạng thái code main — 14/12/2026
-
-Đã đối chiếu main `fb5da97`: Vision head/gaze, Calibration API, nhận biết hành vi theo thời gian, Support prompt/shown/feedback/rating, UI camera/hiệu chỉnh và nguồn Reports đã được tích hợp. Cả A/B có lời nhắc nền; chỉ B hoãn nhóm nhìn xuống 3 phút sau taking_notes. Không dùng các mô tả stub/501/not_integrated lịch sử bên dưới làm kết luận cho main hiện tại.
-
-Xem [đối chiếu góp ý và kế hoạch hoàn thiện](review-plan-feedback-20261214.md) để biết phần đã có, phần còn cần kiểm chứng/bổ sung, nguồn code và phân công đề xuất. Lần rà soát này không chạy lại test/webcam và không chứng nhận hiệu quả nghiên cứu. Những bảng nghiệm thu dưới đây chỉ có giá trị tại mốc ghi nhận của chúng.
-
----
-
 # Cập nhật nghiệm thu — 24/11/2026
 
 Nền tích hợp và admin đã có; xem bảng kiểm chứng thay vì suy từ ghi chú stub ở các mốc cũ.
