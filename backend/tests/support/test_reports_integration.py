@@ -175,6 +175,15 @@ def test_websocket_screen_calibration_to_report(client, monkeypatch):
         db.commit()
     monkeypatch.setattr(coordinator, "time", clock)
     monkeypatch.setattr(calibration, "time", clock)
+    # Timer intervals and synthetic camera frames must share the same clock.
+    # Otherwise finish writes a real-time active interval after all test frames.
+    from backend.app.modules.calibration import timing
+    class CalibrationClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.fromtimestamp(clock.time(), timezone.utc).astimezone(tz)
+    monkeypatch.setattr(timing, "datetime", CalibrationClock)
+    monkeypatch.setattr(calibration, "_now", lambda: CalibrationClock.now(timezone.utc))
     monkeypatch.setattr(coordinator.StreamCoordinator, "_decode_rgb", staticmethod(lambda _: None))
     angles = [0, 0, 0]
 
