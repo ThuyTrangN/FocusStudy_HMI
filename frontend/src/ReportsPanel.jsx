@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { Download } from "lucide-react";
 import { request as apiRequest } from "./api";
 import {
   duration,
@@ -194,11 +195,18 @@ export default function ReportsPanel({ initialSessionId = "" }) {
         </button>
       )}
       {report && (
-        <article>
-          <h3>{report.goal || "Phiên học"}</h3>
-          <p>
-            {statuses[report.status]} · Cập nhật đến {date(report.as_of)}
-          </p>
+        <article className="report-detail-container">
+          <h3>Tên phiên: {report.goal || "Phiên học"}</h3>
+          <div className="admin-stat-grid report-meta-grid">
+            <div className="admin-stat-item">
+              <span className="admin-stat-label">Trạng thái</span>
+              <span className="admin-stat-box admin-stat-box--accent">{statuses[report.status]}</span>
+            </div>
+            <div className="admin-stat-item">
+              <span className="admin-stat-label">Cập nhật đến</span>
+              <span className="admin-stat-box">{date(report.as_of)}</span>
+            </div>
+          </div>
           <dl className="report-metrics">
             {[
               ["Học", "active_ms"],
@@ -221,88 +229,121 @@ export default function ReportsPanel({ initialSessionId = "" }) {
             Thời gian hoạt động và dấu hiệu quan sát không phải phép đo mức độ
             tập trung.
           </p>
-          {report.availability.calibration === "available" && (
-            <p>
-              Thời gian hiệu chỉnh: {duration(report.summary.calibration_ms)}{" "}
-              (tính riêng).
-            </p>
-          )}
-          {report.availability.coverage === "available" && (
-            <ul>
-              {["head", "gaze"].map((branch) => (
-                <li key={branch}>
-                  {branch === "head" ? "Hướng đầu" : "Hướng mắt"}: quan sát được{" "}
-                  {duration(report.quality[branch].observed_ms)}; tỷ lệ mẫu hợp
-                  lệ{" "}
-                  {report.quality[branch].valid_ratio == null
-                    ? "chưa xác định"
-                    : Math.round(report.quality[branch].valid_ratio * 100) +
-                      "%"}
-                  .
-                </li>
-              ))}
-            </ul>
-          )}
-          <h3>Dấu hiệu quan sát</h3>
-          {report.availability.events !== "available" ? (
-            <p>Dữ liệu sự kiện quan sát chưa khả dụng.</p>
-          ) : report.event_totals.length ? (
-            <ul>
-              {report.event_totals.map((e) => (
-                <li key={e.type}>
-                  {eventNames[e.type] || "Dấu hiệu quan sát"}: {e.count} lần,{" "}
-                  {duration(e.duration_ms)} trong thời gian học.
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>Không ghi nhận sự kiện trong khoảng dữ liệu đã quan sát.</p>
-          )}
-          {Object.keys(report.feedback_counts).length > 0 && (
-            <>
-              <h3>Phản hồi của bạn</h3>
-              <ul>
-                {Object.entries(report.feedback_counts).map(([key, count]) => (
-                  <li key={key}>
-                    {feedbackNames[key] || "Phản hồi khác"}: {count} lần.
-                  </li>
+          {(report.availability.calibration === "available" || report.availability.coverage === "available") && (
+            <div className="report-section-card">
+              <div className="admin-stat-grid report-meta-grid">
+                {report.availability.calibration === "available" && (
+                  <div className="admin-stat-item">
+                    <span className="admin-stat-label">Thời gian hiệu chỉnh (tính riêng)</span>
+                    <span className="admin-stat-box">{duration(report.summary.calibration_ms)}</span>
+                  </div>
+                )}
+                {report.availability.coverage === "available" && ["head", "gaze"].map((branch) => (
+                  <div key={branch} className="admin-stat-item">
+                    <span className="admin-stat-label">{branch === "head" ? "Hướng đầu" : "Hướng mắt"}</span>
+                    <span className="admin-stat-box">
+                      {duration(report.quality[branch].observed_ms)} · mẫu hợp lệ{" "}
+                      {report.quality[branch].valid_ratio == null
+                        ? "chưa xác định"
+                        : Math.round(report.quality[branch].valid_ratio * 100) + "%"}
+                    </span>
+                  </div>
                 ))}
-              </ul>
-            </>
+              </div>
+            </div>
+          )}
+          <section className="report-section-card">
+            <h3>Dấu hiệu quan sát</h3>
+            {report.availability.events !== "available" ? (
+              <span className="admin-stat-box">Dữ liệu sự kiện quan sát chưa khả dụng.</span>
+            ) : report.event_totals.length ? (
+              <div className="admin-stat-grid report-meta-grid">
+                {report.event_totals.map((e) => (
+                  <div key={e.type} className="admin-stat-item">
+                    <span className="admin-stat-label">{eventNames[e.type] || "Dấu hiệu quan sát"}</span>
+                    <span className="admin-stat-box">{e.count} lần · {duration(e.duration_ms)}</span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <span className="admin-stat-box">Không ghi nhận sự kiện trong khoảng dữ liệu đã quan sát.</span>
+            )}
+          </section>
+          {Object.keys(report.feedback_counts).length > 0 && (
+            <section className="report-section-card">
+              <h3>Phản hồi của bạn</h3>
+              <div className="admin-stat-grid report-meta-grid">
+                {Object.entries(report.feedback_counts).map(([key, count]) => (
+                  <div key={key} className="admin-stat-item">
+                    <span className="admin-stat-label">{feedbackNames[key] || "Phản hồi khác"}</span>
+                    <span className="admin-stat-box">{count} lần</span>
+                  </div>
+                ))}
+              </div>
+            </section>
           )}
           {report.availability.support === "available" && (
-            <>
+            <section className="report-section-card">
               <h3>Thông báo và đánh giá</h3>
-              <p>
-                Đã đủ điều kiện {report.prompt_stats.eligible || 0} lần; đã hiện {report.prompt_stats.shown || 0} lần; đã nhận phản hồi {report.prompt_stats.answered || 0} lần.
-              </p>
-              <p>
-                Đánh giá hữu ích: {report.rating_stats.rated || 0}; được đánh giá hữu ích {report.rating_stats.helpful || 0} lần.
-              </p>
-            </>
+              <div className="admin-stat-grid report-meta-grid">
+                <div className="admin-stat-item">
+                  <span className="admin-stat-label">Đã đủ điều kiện</span>
+                  <span className="admin-stat-box">{report.prompt_stats.eligible || 0} lần</span>
+                </div>
+                <div className="admin-stat-item">
+                  <span className="admin-stat-label">Đã hiện</span>
+                  <span className="admin-stat-box">{report.prompt_stats.shown || 0} lần</span>
+                </div>
+                <div className="admin-stat-item">
+                  <span className="admin-stat-label">Đã nhận phản hồi</span>
+                  <span className="admin-stat-box">{report.prompt_stats.answered || 0} lần</span>
+                </div>
+                <div className="admin-stat-item">
+                  <span className="admin-stat-label">Đánh giá hữu ích</span>
+                  <span className="admin-stat-box">{report.rating_stats.rated || 0}</span>
+                </div>
+                <div className="admin-stat-item">
+                  <span className="admin-stat-label">Được đánh giá hữu ích</span>
+                  <span className="admin-stat-box">{report.rating_stats.helpful || 0} lần</span>
+                </div>
+              </div>
+            </section>
           )}
-          <h3>Tài liệu hiện còn liên kết</h3>
-          <p className="report-note">Danh sách tại lúc truy vấn, không phải toàn bộ PDF từng đọc hay thời lượng đọc từng PDF. Tải CSV sau có thể thấy danh sách khác.</p>
-          {report.linked_documents?.length ? <ul>{report.linked_documents.map(d =>
-            <li key={d.document_id}>{d.filename}</li>)}</ul> : <p>Không có tài liệu hiện còn liên kết.</p>}
-          <h3>Diễn biến phiên</h3>
-          {events.length ? (
-            <ol className="report-timeline">
-              {events.map((e) => (
-                <li key={e.id}>
-                  <time dateTime={e.start}>{date(e.start)}</time> —{" "}
-                  {eventNames[e.type] ||
-                    (e.category === "system"
-                      ? "Thay đổi trạng thái phiên"
-                      : "Dấu hiệu quan sát")}
-                  {e.end && e.end !== e.start ? ` (đến ${date(e.end)})` : ""}
-                  {e.source_end_open ? " · Sự kiện nguồn còn mở; hiển thị đến mốc báo cáo" : ""}
-                </li>
-              ))}
-            </ol>
-          ) : (
-            <p>Chưa có diễn biến được ghi nhận.</p>
-          )}
+          <section className="report-section-card">
+            <h3>Tài liệu hiện còn liên kết</h3>
+            <p className="report-note">Danh sách tại lúc truy vấn, không phải toàn bộ PDF từng đọc hay thời lượng đọc từng PDF. Tải CSV sau có thể thấy danh sách khác.</p>
+            {report.linked_documents?.length ? (
+              <div className="admin-stat-boxes">
+                {report.linked_documents.map((d) => (
+                  <span key={d.document_id} className="admin-stat-box">{d.filename}</span>
+                ))}
+              </div>
+            ) : (
+              <span className="admin-stat-box">Không có tài liệu hiện còn liên kết.</span>
+            )}
+          </section>
+          <section className="report-section-card">
+            <h3>Diễn biến phiên</h3>
+            {events.length ? (
+              <ol className="report-timeline">
+                {events.map((e) => (
+                  <li key={e.id}>
+                    <time className="admin-stat-box" dateTime={e.start}>{date(e.start)}</time>{" "}
+                    <span>
+                      {eventNames[e.type] ||
+                        (e.category === "system"
+                          ? "Thay đổi trạng thái phiên"
+                          : "Dấu hiệu quan sát")}
+                      {e.end && e.end !== e.start ? ` (đến ${date(e.end)})` : ""}
+                      {e.source_end_open ? " · Sự kiện nguồn còn mở; hiển thị đến mốc báo cáo" : ""}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <span className="admin-stat-box">Chưa có diễn biến được ghi nhận.</span>
+            )}
+          </section>
           {cursor && (
             <button onClick={more} disabled={eventBusy}>
               {eventBusy ? "Đang tải…" : "Xem thêm diễn biến"}
@@ -310,9 +351,11 @@ export default function ReportsPanel({ initialSessionId = "" }) {
           )}
           <div className="report-actions">
             <button
+              className="btn-soft-blue"
               onClick={download}
               disabled={!report.is_final || downloadBusy}
             >
+              <Download size={16} strokeWidth={1.9} aria-hidden="true" />
               {downloadBusy ? "Đang tải…" : "Tải CSV"}
             </button>
             <button onClick={() => open("")}>Quay lại chọn phiên</button>
