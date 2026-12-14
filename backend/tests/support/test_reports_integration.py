@@ -216,7 +216,9 @@ def test_websocket_screen_calibration_to_report(client, monkeypatch):
         angles[:] = [0, 0, 0]
         assert frame()["gaze"]["calibrated"]
         frame()
-        observed = c.get(url + "/report").json()
+        response = c.get(url + "/report")
+        assert response.status_code == 200, response.text
+        observed = response.json()
         assert observed["quality"]["gaze"]["observed_ms"] == 1000
         assert observed["event_totals"] == [] and observed["prompt_stats"]["shown"] == 0
         angles[2] = 16
