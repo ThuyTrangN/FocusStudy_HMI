@@ -15,7 +15,8 @@ const states = {
 export default function EvaluationPanel({ target, onOpenSession }) {
   const { api, alive } = useApiScope();
   const lock = useRef(false),
-    selection = useRef(0);
+    selection = useRef(0),
+    createDetailsRef = useRef(null);
   const [rows, setRows] = useState([]),
     [eid, select] = useState(target?.evaluationId || ""),
     [busy, setBusy] = useState(false);
@@ -28,6 +29,7 @@ export default function EvaluationPanel({ target, onOpenSession }) {
   const [pendingCreate, setPendingCreate] = useState(null);
   const [surveyVersion, setSurveyVersion] = useState(0);
   const [sessionUnknown, setSessionUnknown] = useState(false);
+  const [sessionError, setSessionError] = useState(null);
   const row = rows.find((r) => r.id === eid);
   async function refresh() {
     setRows(await api("/evaluations"));
@@ -44,13 +46,21 @@ export default function EvaluationPanel({ target, onOpenSession }) {
       if (alive() && result !== false) notify(success);
     } catch (error) {
       if (alive() && error.name !== "AbortError") {
-        notify(error.message);
+        if (error.handledInline) {
+          notify("");
+        } else {
+          notify(error.message);
+        }
         if (error.status === 422) setFieldErrors(error.details?.issues || []);
         if (error.status === 409) {
           await refresh().catch(() => {});
-          notify(
-            "Trạng thái đã thay đổi. Đã yêu cầu tải lại tiến độ; hãy kiểm tra trước khi tiếp tục.",
-          );
+          if (!error.handledInline) {
+            notify(
+              error.code === "ACTIVE_SESSION_EXISTS"
+                ? "Bạn đang có một phiên học chưa kết thúc. Hãy hoàn tất hoặc hủy phiên đó trước khi tạo phiên mới."
+                : error.message || "Trạng thái đã thay đổi. Đã yêu cầu tải lại tiến độ; hãy kiểm tra trước khi tiếp tục.",
+            );
+          }
         }
       }
     } finally {
@@ -114,6 +124,8 @@ export default function EvaluationPanel({ target, onOpenSession }) {
       select(created.id);
       setForm(null);
       setPendingCreate(null);
+      setSessionError(null);
+      if (createDetailsRef.current) createDetailsRef.current.open = false;
       try {
         await refresh();
       } catch {
@@ -176,7 +188,7 @@ export default function EvaluationPanel({ target, onOpenSession }) {
       {fieldErrors.length > 0 && <div role="alert"><p>Kiểm tra các trường sau:</p><ul>{fieldErrors.map((e,i) => <li key={i}>{catalog?.feedback_labels[e.loc?.at(-1)] || e.loc?.at(-1)}: Giá trị thiếu, vượt giới hạn hoặc không phù hợp với câu trả lời liên quan.</li>)}</ul></div>}
       <fieldset disabled={busy || !catalog}>
         <legend>Thiết lập và tiến độ</legend>
-        <details>
+        <details ref={createDetailsRef}>
           <summary>Tạo buổi đánh giá</summary>
           <form onSubmit={create}>
             {pendingCreate && (
@@ -214,6 +226,7 @@ export default function EvaluationPanel({ target, onOpenSession }) {
             value={eid}
             onChange={(e) => {
               selection.current++;
+              setSessionError(null);
               select(e.target.value);
               setForm(null);
               setDocumentId("");
@@ -301,24 +314,57 @@ export default function EvaluationPanel({ target, onOpenSession }) {
                 tiếp.
               </p>
             )}
+            {sessionError && (
+              <div role="alert" className="session-create-alert">
+                <p>{sessionError.text}</p>
+                {sessionError.activeId && (
+                  <button
+                    type="button"
+                    className="btn-soft-red"
+                    onClick={() => onOpenSession(sessionError.activeId)}
+                  >
+                    Mở phiên đang chạy/chờ
+                  </button>
+                )}
+              </div>
+            )}
             {row.next_condition && (
               <button
-                disabled={sessionUnknown}
+                disabled={busy || sessionUnknown}
                 onClick={() =>
                   run(async () => {
-                    setSessionUnknown(true);
                     const code =
                       row.document_codes[
                         row.next_condition === row.order[0] ? 0 : 1
                       ];
-                    const created = await api("/sessions", "POST", {
-                      evaluation_id: eid,
-                      condition: row.next_condition,
-                      activity_mode: "reading",
-                      goal: "Đọc tài liệu " + code,
-                      planned_duration_ms: 1500000,
-                      document_id: documentId || null,
-                    });
+                    let created;
+                    try {
+                      created = await api("/sessions", "POST", {
+                        evaluation_id: eid,
+                        condition: row.next_condition,
+                        activity_mode: "reading",
+                        goal: "Đọc tài liệu " + code,
+                        planned_duration_ms: 1500000,
+                        document_id: documentId || null,
+                      });
+                    } catch (err) {
+                      if (err.name !== "AbortError") {
+                        if (!err.status || err.status >= 500) {
+                          setSessionUnknown(true);
+                        } else if (err.code === "ACTIVE_SESSION_EXISTS") {
+                          setSessionError({
+                            text: "Bạn đang có một phiên học chưa kết thúc ở Không gian học. Hãy hoàn tất hoặc hủy phiên đó trước khi tạo phiên mới.",
+                            activeId: err.details?.active_session_id || null,
+                          });
+                          err.handledInline = true;
+                        } else {
+                          setSessionError({ text: err.message, activeId: null });
+                          err.handledInline = true;
+                        }
+                      }
+                      throw err;
+                    }
+                    setSessionError(null);
                     onOpenSession(created.id);
                   }, "Đã tạo phiên đọc 25 phút.")
                 }
