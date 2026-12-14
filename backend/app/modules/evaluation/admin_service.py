@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from uuid import UUID
 from pydantic import TypeAdapter, ValidationError
 from . import repository as repo
+from .questionnaires import CATALOG
 from .schemas import AdminEvaluation, AdminFilters, Survey, FinalSurvey, LinkedSession
 from .service import progress
 from .calculations import sus_score
@@ -146,39 +147,59 @@ def summary(db, filters):
         session_surveys_by_version=dict(session_versions),final_surveys_by_version=dict(final_versions),sus_by_version=sus_groups)
 
 
-def _join_list(value):
+_STATUS_LABELS = {
+    "not_started": "Chưa bắt đầu",
+    "in_progress": "Đang thực hiện",
+    "incomplete": "Thiếu phiên hoặc khảo sát",
+    "awaiting_final": "Chờ khảo sát cuối buổi",
+    "complete": "Đủ cặp và đã nộp cuối buổi",
+}
+_SESSION_STATUS_LABELS = {
+    "ready": "Chờ bắt đầu",
+    "running": "Đang học",
+    "paused": "Tạm dừng",
+    "break": "Nghỉ",
+    "completed": "Hoàn tất",
+    "cancelled": "Đã hủy",
+}
+_ORDER_LABELS = {"A_FIRST": "A rồi B", "B_FIRST": "B rồi A"}
+_DIFFICULTY_LABELS = dict(CATALOG["difficulty_steps"])
+_PRIORITY_LABELS = dict(CATALOG["improvement_priority"])
+_EXPOSURE_LABELS = dict(CATALOG["prompt_exposure"])
+
+
+def _map_labels(value, mapping):
     if isinstance(value, list):
-        return "; ".join(str(v) for v in value)
-    return value
+        return "; ".join(mapping.get(str(v), str(v)) for v in value)
+    if value is None:
+        return None
+    return mapping.get(str(value), str(value))
 
 
-def _session_csv_headers(cond_key):
-    p = f"cond_{cond_key}_"
+def _session_csv_headers(cond_label):
+    p = f"[Điều kiện {cond_label}] "
+    session_qs = [label for _, label in CATALOG["session_questions"]]
+    fb = CATALOG["feedback_labels"]
     return [
-        p + "session_id",
-        p + "status",
-        p + "started_at_utc",
-        p + "ended_at_utc",
-        p + "planned_duration_min",
-        p + "survey_status",
-        p + "questionnaire_version",
-        p + "survey_submitted_at_utc",
-        p + "annoyance",
-        p + "helpfulness",
-        p + "control",
-        p + "self_reported_focus",
-        p + "difficulty_steps",
-        p + "actual_experience",
-        p + "expected_experience",
-        p + "prompt_exposure",
-        p + "prompt_timeliness",
-        p + "prompt_clarity",
+        p + "Trạng thái phiên",
+        p + "Bắt đầu (UTC)",
+        p + "Kết thúc (UTC)",
+        p + "Kế hoạch (phút)",
+        p + "Phiên bản khảo sát",
+        p + "Thời gian nộp khảo sát (UTC)",
+        *(p + q for q in session_qs),
+        p + "Bước gặp khó khăn (tối đa 3)",
+        p + fb["actual_experience"],
+        p + fb["expected_experience"],
+        p + fb["prompt_exposure"],
+        p + fb["prompt_timeliness"],
+        p + fb["prompt_clarity"],
     ]
 
 
 def _session_csv_cells(session):
     if session is None:
-        return [None] * 18
+        return [None] * (12 + len(CATALOG["session_questions"]))
     payload = session.survey.payload if isinstance(session.survey.payload, dict) else {}
     answers = payload.get("answers") if isinstance(payload.get("answers"), dict) else {}
     duration_min = (
@@ -187,22 +208,17 @@ def _session_csv_cells(session):
         else None
     )
     return [
-        session.id,
-        session.status,
+        _SESSION_STATUS_LABELS.get(session.status, session.status),
         session.started_at,
         session.ended_at,
         duration_min,
-        session.survey.status,
         session.survey.questionnaire_version,
         session.survey.submitted_at,
-        answers.get("annoyance"),
-        answers.get("helpfulness"),
-        answers.get("control"),
-        answers.get("self_reported_focus"),
-        _join_list(payload.get("difficulty_steps")),
+        *(answers.get(key) for key, _ in CATALOG["session_questions"]),
+        _map_labels(payload.get("difficulty_steps"), _DIFFICULTY_LABELS),
         payload.get("actual_experience"),
         payload.get("expected_experience"),
-        payload.get("prompt_exposure"),
+        _map_labels(payload.get("prompt_exposure"), _EXPOSURE_LABELS),
         payload.get("prompt_timeliness"),
         payload.get("prompt_clarity"),
     ]
@@ -213,32 +229,30 @@ def export_csv(db, filters):
     items, as_of, *_ = scope(db, filters)
     out = io.StringIO(newline="")
     writer = csv.writer(out)
+    sus_headers = [f"[Cuối buổi] SUS {i + 1}: {q}" for i, q in enumerate(CATALOG["sus_questions"])]
     headers = [
-        "evaluation_id",
-        "participant_code",
-        "created_at_utc",
-        "order",
-        "protocol_version",
-        "status",
-        "pair_complete",
-        "final_submitted",
-        "consent_status",
-        "consent_version",
-        "consented_at_utc",
-        *_session_csv_headers("a"),
-        *_session_csv_headers("b"),
-        "final_survey_status",
-        "final_questionnaire_version",
-        "final_submitted_at_utc",
-        "sus_status",
-        "sus_score_0_100",
-        *(f"sus_q{i}" for i in range(1, 11)),
-        "final_improvement_priority",
-        "final_comments",
-        "created_cutoff_utc",
-        "sus_answers_json",
-        "final_survey_json",
-        "sessions_current_json",
+        "Mã buổi thử",
+        "Mã người tham gia",
+        "Thời gian tạo (UTC)",
+        "Thứ tự A/B",
+        "Protocol",
+        "Trạng thái buổi",
+        "Đủ cặp phiên",
+        "Đã nộp cuối buổi",
+        "Trạng thái đồng ý",
+        "Phiên bản đồng ý",
+        "Thời gian đồng ý (UTC)",
+        *_session_csv_headers("A"),
+        *_session_csv_headers("B"),
+        "[Cuối buổi] Trạng thái khảo sát",
+        "[Cuối buổi] Phiên bản khảo sát",
+        "[Cuối buổi] Thời gian nộp (UTC)",
+        "[Cuối buổi] Trạng thái điểm SUS",
+        "[Cuối buổi] Điểm SUS (0–100)",
+        *sus_headers,
+        "[Cuối buổi] Ưu tiên cải thiện demo (tối đa 3)",
+        "[Cuối buổi] Nhận xét",
+        "Mốc thời gian xuất (UTC)",
     ]
     writer.writerow(headers)
     for item in items:
@@ -251,11 +265,11 @@ def export_csv(db, filters):
             item.id,
             item.participant_code,
             item.created_at,
-            item.order,
+            _ORDER_LABELS.get(item.order, item.order),
             item.protocol_version,
-            item.status,
-            item.pair_complete,
-            item.final_submitted,
+            _STATUS_LABELS.get(item.status, item.status),
+            "Có" if item.pair_complete else "Chưa",
+            "Đã nộp" if item.final_submitted else "Chưa nộp",
             item.consent_status,
             item.consent_version,
             item.consented_at,
@@ -267,12 +281,9 @@ def export_csv(db, filters):
             item.sus.status,
             item.sus.score,
             *sus_items,
-            _join_list(final_payload.get("improvement_priority")),
+            _map_labels(final_payload.get("improvement_priority"), _PRIORITY_LABELS),
             final_payload.get("comments"),
             as_of.isoformat(),
-            json.dumps(final_payload.get("sus_answers"), ensure_ascii=False),
-            json.dumps(final.payload, ensure_ascii=False),
-            json.dumps([s.model_dump(mode="json") for s in item.sessions], ensure_ascii=False),
         ]
         writer.writerow([safe(value) for value in fields])
     return out.getvalue().encode("utf-8-sig")
