@@ -74,6 +74,7 @@ class StudySessionModel(Base):
     camera_history_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=lambda: datetime.now(timezone.utc))
     break_duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     break_ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    calibration_hold: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     config_version: Mapped[str] = mapped_column(String(32), nullable=False, default="1.0")
     model_versions_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
     created_at: Mapped[datetime] = mapped_column(

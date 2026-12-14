@@ -93,7 +93,7 @@ class SupportService:
         gaze_down = reason == "gaze_away" and calibration_service.gaze_is_down(sid)
         self.repo.lock()
         study = self._study(sid)
-        if study.status != "running" or study.state_version != version:
+        if study.status != "running" or study.state_version != version or study.calibration_hold:
             return None
         now = now or utcnow()
         self.expire_due(sid, now)

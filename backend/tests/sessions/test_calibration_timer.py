@@ -46,3 +46,46 @@ def test_persisted_calibration_expires_without_consuming_study_deadline(auth_cli
         assert repo.get_open_interval(s['id']).kind=='active'
         assert db.get(type(iv),cid).ended_at==deadline
         db.commit()
+
+
+def test_workspace_holds_before_between_and_after_runs_until_explicit_resume(auth_client):
+    c=auth_client;s=start(c);path='/api/v1/sessions/'+s['id']
+    body=dict(branch='head',profile='center',**command(s))
+    r=c.post(path+'/calibration-workspace',json=body)
+    assert r.status_code==200,r.text
+    held=r.json();assert held['calibration_active']
+    assert c.post(path+'/calibration-workspace',json=body).json()['active_ms']==held['active_ms']
+    assert c.get(path).json()['active_ms']==held['active_ms']
+    cid=begin(c,s).json()['id']
+    r=c.post(path+'/calibrations/'+cid+'/finish',json={'event_id':str(uuid4())})
+    assert r.status_code==200,r.text
+    assert c.get(path).json()['calibration_active']
+    assert c.get(path).json()['active_ms']==held['active_ms']
+    with Session(c.app.state.engine) as db:
+        assert db.get(StudySessionModel,s['id']).calibration_hold
+        assert Repository(db).get_open_interval(s['id']).kind=='paused'
+    paused=c.post(path+'/pause',json=command(s)).json()
+    assert paused['status']=='paused' and not paused['calibration_active']
+    assert paused['active_ms']==held['active_ms']
+    resumed=c.post(path+'/resume',json=command(paused)).json()
+    assert resumed['status']=='running' and not resumed['calibration_active']
+    assert c.get(path+'/report').status_code==200
+
+
+def test_workspace_requires_owner_and_current_running_state(auth_client):
+    c=auth_client;s=start(c);path='/api/v1/sessions/'+s['id']
+    body=dict(branch='head',profile='center',**command(s))
+    assert c.post(path+'/calibration-workspace',json={**body,'expected_state_version':0}).status_code==409
+    paused=c.post(path+'/pause',json=command(s)).json()
+    assert c.post(path+'/calibration-workspace',json={**body,'expected_state_version':paused['state_version']}).status_code==409
+
+
+def test_workspace_can_resume_explicitly_after_reload(auth_client):
+    c=auth_client;s=start(c);path='/api/v1/sessions/'+s['id']
+    assert c.post(path+'/calibration-workspace',json=dict(branch='head',profile='center',**command(s))).status_code==200
+    held=c.get(path).json();assert held['calibration_active']
+    r=c.post(path+'/resume',json=command(held));assert r.status_code==200,r.text
+    assert not r.json()['calibration_active'] and r.json()['status']=='running'
+    with Session(c.app.state.engine) as db:
+        assert not db.get(StudySessionModel,s['id']).calibration_hold
+        assert Repository(db).get_open_interval(s['id']).kind=='active'
