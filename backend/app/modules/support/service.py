@@ -70,6 +70,8 @@ class SupportService:
         self.expire_due(sid)
         row = self.state(sid)
         row.enabled, row.updated_at = enabled, utcnow()
+        from ..reports.audit import delay
+        delay(self.db,sid,'disabled',row.updated_at,enabled=not enabled)
         if not enabled:
             for prompt in self.db.scalars(select(PromptRow).where(
                 PromptRow.session_id == str(sid), PromptRow.status.in_(["pending", "shown"])
@@ -79,43 +81,54 @@ class SupportService:
         return row
 
     def create_prompt(self, sid: UUID, *, reason: str, message_key: str,
-                      choices: list[str], kind: str = "nudge", now: datetime | None = None) -> PromptRow | None:
+                      choices: list[str], kind: str = "nudge", now: datetime | None = None, observation_ids=None) -> PromptRow | None:
         # Read the live calibration before taking the DB writer lock, just as
         # the calibration pipeline does. No SQLite writer waits for its lock.
+        from ..reports.audit import decision
+        now = now or utcnow()
+        policy={"cooldown_ms":int(self.cooldown.total_seconds()*1000),"prompt_ttl_ms":int(self.ttl.total_seconds()*1000),"notes_delay_ms":int(NOTES_DELAY.total_seconds()*1000)}
+        def blocked(why):
+            self.repo.lock()
+            decision(self.db,sid,'blocked',why,observation_ids,now,trigger=reason,policy=policy)
+            self.db.flush()
+            return None
         version = self._study(sid).state_version
         if calibration_service.is_collecting(sid, version):
-            return None
+            return blocked("calibrating")
         # Guard direct callers as well as the realtime coordinator.
         if reason in ("head_turned", "looking_down") and calibration_service.head_baseline(sid) is None:
-            return None
+            return blocked("uncalibrated")
         if reason == "gaze_away" and calibration_service.gaze_baseline(sid) is None:
-            return None
+            return blocked("uncalibrated")
         gaze_down = reason == "gaze_away" and calibration_service.gaze_is_down(sid)
         self.repo.lock()
         study = self._study(sid)
         if study.status != "running" or study.state_version != version or study.calibration_hold:
-            return None
+            return blocked("session_not_running")
         now = now or utcnow()
         self.expire_due(sid, now)
         support = self.state(sid)
         if not support.enabled:
-            return None
-        if any(dt(x) and dt(x) > now for x in (support.cooldown_until, support.snooze_until)):
-            return None
+            return blocked("disabled")
+        if dt(support.cooldown_until) and dt(support.cooldown_until)>now:
+            return blocked('cooldown')
+        if dt(support.snooze_until) and dt(support.snooze_until)>now:
+            return blocked('snooze')
         if suppress_downward(study.condition, dt(support.downward_until), now, reason, gaze_down):
-            return None
+            return blocked("taking_notes")
         if reason == "gaze_away" and dt(support.outside_until) and dt(support.outside_until) > now:
-            return None
+            return blocked("studying_elsewhere")
         existing = self.db.scalar(select(PromptRow).where(
             PromptRow.session_id == str(sid), PromptRow.status.in_(["pending", "shown"])
         ))
         if existing:
-            return None
+            return blocked("open_prompt")
         row = PromptRow(session_id=str(sid), kind=kind, reason=reason, message_key=message_key,
                         choices_json=choices, status="pending", eligible_at=iso(now),
                         sent_at=iso(now), expires_at=iso(now + self.ttl), policy_version="2")
         self.db.add(row)
         self.db.flush()
+        decision(self.db,sid,'sent',reason,observation_ids,now,prompt_id=row.id,trigger=reason,policy=policy)
         return row
 
     def acknowledge_shown(self, sid: UUID, pid: UUID, client_at: datetime,
@@ -135,6 +148,8 @@ class SupportService:
             state = self.state(sid)
             state.cooldown_until = now + self.cooldown
             state.updated_at = now
+            from ..reports.audit import delay
+            delay(self.db,sid,'cooldown',now,state.cooldown_until,prompt_id=row.id)
         self.db.flush()
         return row
 
@@ -179,6 +194,12 @@ class SupportService:
         elif choice == "taking_notes" and study.condition == "B":
             support.downward_until = now + NOTES_DELAY
             effects["downward_suppressed_until"] = iso(support.downward_until)
+        from ..reports.audit import delay
+        if choice=='take_break':delay(self.db,sid,'cooldown',now,support.cooldown_until,prompt_id=prompt.id)
+        elif choice in ('snooze','studying_elsewhere'):
+            delay(self.db,sid,'studying_elsewhere' if choice=='snooze' else 'snooze',now,enabled=False)
+            delay(self.db,sid,choice,now,support.snooze_until,prompt_id=prompt.id)
+        elif choice=='taking_notes' and study.condition=='B':delay(self.db,sid,'taking_notes',now,support.downward_until,scope='downward',prompt_id=prompt.id)
         support.updated_at = now
         prompt.status, prompt.closed_at = "answered", iso(now)
         row = FeedbackRow(prompt_id=prompt.id, event_id=str(event_id), choice=choice,

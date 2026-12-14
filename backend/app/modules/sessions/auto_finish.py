@@ -27,6 +27,7 @@ def finish_due(db, session, now=None):
     if now < deadline:
         return False
     current.ended_at = deadline
+    session.end_reason = 'time_limit'
     session.status = 'completed'
     session.ended_at = deadline
     session.state_version += 1
@@ -34,6 +35,8 @@ def finish_due(db, session, now=None):
     session.break_ends_at = None
     from . import camera_history
     camera_history.close(db, session.id, 'finish', now=deadline)
+    from ..reports.audit import close_session
+    close_session(db,session.id,deadline)
     db.flush()
     return True
 

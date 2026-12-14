@@ -137,7 +137,7 @@ def test_normal_then_ab_reports_and_admin(client):
     assert [s["id"] for s in detail["sessions"]] == [p.split("/")[-1] for p in paths]
 
 
-def test_parallel_break_retry_and_rating_snapshot(client):
+def test_parallel_break_retry_and_rating_snapshot(client, monkeypatch):
     c = client
     url = start(c)
     path = issue(url)
@@ -149,6 +149,7 @@ def test_parallel_break_retry_and_rating_snapshot(client):
     assert all(r["snapshot"]["state_version"] == 2 and r["snapshot"]["status"] == "break" for r in responses)
     assert c.put(path + "/rating", json={"helpful": False}).status_code == 200
     cutoff = now()
+    monkeypatch.setattr("backend.app.modules.support.service.utcnow",lambda:cutoff+timedelta(microseconds=1))
     assert c.put(path + "/rating", json={"helpful": True}).status_code == 200
     sid = UUID(url.split("/")[-1])
     with Session(app.state.engine) as db:

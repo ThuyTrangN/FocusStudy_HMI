@@ -1,3 +1,4 @@
+import backend.app.modules.reports.audit  # register audit mapping
 """Alembic Migration Environment.
 
 Registers all core ORM models with Base.metadata to enable schema management.

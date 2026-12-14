@@ -71,6 +71,7 @@ class StudySessionModel(Base):
     state_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    end_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
     camera_history_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=lambda: datetime.now(timezone.utc))
     break_duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     break_ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -74,11 +74,12 @@ _status = ModelsStatus(
 _service: VisionService | None = None
 _head_adapter = None
 _gaze_adapter = None
+_runtime_identity = {}
 
 
 def initialize(settings) -> tuple[VisionService | None, ModelsStatus]:
     """Keep head pose available when the optional gaze checkpoint fails."""
-    global _service, _status, _head_adapter, _gaze_adapter
+    global _service, _status, _head_adapter, _gaze_adapter, _runtime_identity
     close()
     head_path = settings.models / "face_landmarker.task"
     backend_model_path = Path("backend/models/face_landmarker.task")
@@ -116,6 +117,19 @@ def initialize(settings) -> tuple[VisionService | None, ModelsStatus]:
         head=Readiness(ready=head is not None, reason=head_reason),
         gaze=Readiness(ready=gaze is not None, reason=gaze_reason),
     )
+    import hashlib
+    from importlib.metadata import version,PackageNotFoundError
+    def package(name):
+        try:return version(name)
+        except PackageNotFoundError:return None
+    def digest(path,ready):
+        if not ready:return None
+        value=hashlib.sha256()
+        with path.open('rb') as file:
+            for block in iter(lambda:file.read(1024*1024),b''):value.update(block)
+        return value.hexdigest()
+    _runtime_identity={'head':{'adapter':'mediapipe-face-landmarker','package_version':package('mediapipe'),'sha256':digest(head_path,head is not None)},
+        'gaze':{'adapter':'l2cs','package_version':package('l2cs'),'torch_version':package('torch'),'sha256':digest(gaze_path,gaze is not None)}}
     return _service, _status
 
 
@@ -138,3 +152,8 @@ def service_instance() -> VisionService | None:
 
 def status() -> ModelsStatus:
     return _status
+
+
+def runtime_identity():
+    import copy
+    return copy.deepcopy(_runtime_identity)

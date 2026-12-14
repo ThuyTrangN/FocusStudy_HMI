@@ -25,6 +25,10 @@ class CameraInterval(Model):
     ended_at: UTC | None
     counted_until: UTC
     duration_ms: NonNegativeInt
+    metadata: dict[str, JsonValue] | None = None
+    provenance: dict[str, JsonValue] | None = None
+    support_history: dict[str, JsonValue] | None = None
+    observation_details: dict[str, JsonValue] | None = None
     end_reason: str | None
 
 class CameraHistory(Model):
@@ -37,6 +41,11 @@ class CameraHistory(Model):
 class Report(Model):
     camera: CameraHistory | None = None
     session_id: UUID
+    metadata: dict[str, JsonValue] | None = None
+    provenance: dict[str, JsonValue] | None = None
+    support_history: dict[str, JsonValue] | None = None
+    observation_details: dict[str, JsonValue] | None = None
+    end_reason: str | None = None
     state_version: NonNegativeInt = 0
     linked_documents: list[LinkedDocument] = Field(default_factory=list)
     documents_scope: Literal["currently_linked"] = "currently_linked"

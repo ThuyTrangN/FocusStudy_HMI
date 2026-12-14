@@ -192,6 +192,8 @@ def create(body: CreateSession, user: UserModel, db: Session) -> SessionSnapshot
         # the same baseline support prompts.
         support_enabled = 1
         support_record = repo.get_or_create_support_state(session_id, enabled=support_enabled)
+        from ..reports.provenance import capture_config
+        capture_config(db,study_session,now)
 
         db.commit()
     except IntegrityError:
@@ -625,6 +627,9 @@ def execute_lifecycle_command(
         repo.create_interval(session.id, "active", now)
     elif action in ("finish", "cancel"):
         session.ended_at = now
+        session.end_reason = "user_finish" if action == "finish" else "user_cancel"
+        from ..reports.audit import close_session
+        close_session(db,session.id,now)
         repo.close_open_interval(session.id, now)
 
     if next_status != "break":
