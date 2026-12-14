@@ -39,7 +39,7 @@ def load(sid, user_id, db, sources=None, now=None, expected_state_version=None):
                 "valid_ratio": ratio(getattr(cov, branch+"_valid"), getattr(cov, branch+"_total"))}
         summary["observed_ms"] = duration(ranges)
         summary["unknown_ms"] = summary["active_ms"] - summary["observed_ms"]
-    if data.calibration_ranges is not None:
+    if data.calibration_ranges is not None and summary["calibration_ms"] is None:
         # Includes pre-start calibration; separate metric, never added to elapsed.
         ranges = []
         for a, b in data.calibration_ranges:

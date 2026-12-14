@@ -87,14 +87,26 @@ def _screen_region(groups, baseline, quality) -> list[str]:
     _, up = _median_angles(groups["up"], "gaze")
     _, down = _median_angles(groups["down"], "gaze")
     yaw, pitch = baseline["yaw_deg"], baseline["pitch_deg"]
-    if min(yaw - left, right - yaw, pitch - down, up - pitch) < 5:
+    # Persist compact diagnostics even on failure; raw frames/samples remain transient.
+    margins = {"left": yaw - left, "right": right - yaw,
+               "down": pitch - down, "up": up - pitch}
+    quality.update(
+        target_medians_deg={name: {"yaw": _median_angles(group, "gaze")[0],
+                                  "pitch": _median_angles(group, "gaze")[1]}
+                            for name, group in groups.items()},
+        edge_margins_deg=margins, min_edge_margin_deg=5,
+        failed_edges=[name for name, margin in margins.items() if margin < 5],
+    )
+    if quality["failed_edges"]:
         return ["screen_edges_not_separated"]
 
     # The independent target is halfway from the center toward the upper right.
     verify_yaw, verify_pitch = _median_angles(groups["verify"], "gaze")
     yaw_error = abs(verify_yaw - (yaw + right) / 2)
     pitch_error = abs(verify_pitch - (pitch + up) / 2)
-    quality.update(verify_yaw_error_deg=yaw_error, verify_pitch_error_deg=pitch_error)
+    quality.update(verify_yaw_error_deg=yaw_error, verify_pitch_error_deg=pitch_error,
+                   verify_yaw_tolerance_deg=max(3, (right - yaw) / 4),
+                   verify_pitch_tolerance_deg=max(3, (up - pitch) / 4))
     if (not yaw < verify_yaw < right or not pitch < verify_pitch < up
             or yaw_error > max(3, (right - yaw) / 4) or pitch_error > max(3, (up - pitch) / 4)):
         return ["verification_target_missed"]

@@ -35,7 +35,7 @@ def begin(sid: UUID, body: Begin, user: UserModel = Depends(require_identity),
     if body.expected_state_version != version:
         raise ConflictError("Trạng thái phiên đã thay đổi. Hãy tải lại trước khi hiệu chỉnh.",
                             code="STATE_VERSION_MISMATCH")
-    return service.begin(sid, body)
+    return service.begin(sid, body, db)
 
 
 @router.get("/sessions/{sid}/calibrations/current", status_code=200)

@@ -91,13 +91,21 @@ def _check_run(run: _Collection, state_version: int) -> None:
         )
 
 
-def begin(sid: UUID, body: Begin) -> Run:
+def begin(sid: UUID, body: Begin, db: Session | None = None) -> Run:
     if body.profile == "screen" and body.branch != "gaze":
         raise ConflictError("Chế độ hiệu chỉnh theo biên chỉ áp dụng cho hướng mắt.",
                             code="CALIBRATION_PROFILE_UNSUPPORTED")
     targets = tuple(SCREEN_TARGETS) if body.profile == "screen" else ("center",)
     with _lock:
         now = _now()
+        if db is not None:
+            Repository(db).lock_for_write()
+            from ..sessions.repository import Repository as SessionRepository
+            current = SessionRepository(db).get_open_interval(str(sid))
+            if current and current.kind == 'calibration':
+                existing = _runs.get((sid, UUID(current.id)))
+                if existing is None or existing.event_id != body.event_id or existing.branch != body.branch:
+                    raise ConflictError('Đang có lượt hiệu chỉnh khác. Hủy lượt đó trước khi bắt đầu.',code='CALIBRATION_ALREADY_RUNNING')
         for key, run in list(_runs.items()):
             if now - run.started_at > RUN_TTL:
                 del _runs[key]
@@ -106,11 +114,18 @@ def begin(sid: UUID, body: Begin) -> Run:
                     _check_run(run, body.expected_state_version)
                     if run.targets != targets:
                         raise ConflictError("Mã yêu cầu đã dùng cho chế độ hiệu chỉnh khác.")
+                    if db is not None: db.commit()
                     return _run_view(key[1], run.targets)
                 del _runs[key]
         cid = uuid4()
         _runs[(sid, cid)] = _Collection(body.branch, now, body.event_id,
                                          body.expected_state_version, targets)
+        if db is not None:
+            from . import timing
+            try: timing.begin(db,sid,cid,body.expected_state_version)
+            except Exception:
+                _runs.pop((sid,cid),None)
+                raise
         return _run_view(cid, targets)
 
 
@@ -222,6 +237,8 @@ def finish(sid: UUID, cid: UUID, db: Session, state_version: int) -> Calibration
         result.id = cid
         result.quality = {**(result.quality or {}), "profile": "screen" if len(run.targets) > 1 else "center"}
         repo.add(sid, result, run.started_at, _now())
+        from . import timing
+        timing.end(db,sid,cid)
         db.commit()
         del _runs[(sid, cid)]
         if result.status == "valid" and run.stream_id is not None:
@@ -246,6 +263,8 @@ def cancel(sid: UUID, cid: UUID, db: Session) -> CalibrationResult:
             reasons=["cancelled_by_user"], version=0,
         )
         repo.add(sid, result, run.started_at, _now())
+        from . import timing
+        timing.end(db,sid,cid)
         db.commit()
         del _runs[(sid, cid)]
         return result

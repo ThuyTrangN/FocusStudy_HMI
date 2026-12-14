@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { newEvent } from "./cameraUi";
 
-export function useCalibration({ api, snapshot, available, onCancelFailure }) {
-  const context = useRef({ snapshot, available, onCancelFailure }); context.current = { snapshot, available, onCancelFailure };
+export function useCalibration({ api, snapshot, available, onCancelFailure, onTiming }) {
+  const context = useRef({ snapshot, available, onCancelFailure, onTiming }); context.current = { snapshot, available, onCancelFailure, onTiming };
   const epoch = useRef(0), active = useRef(null), alive = useRef(true), readEpoch = useRef(0);
   const [results, setResults] = useState({ head: null, gaze: null }), [checking, setChecking] = useState(true), [readError, setReadError] = useState("");
   const [branch, setBranch] = useState(""), [target, setTarget] = useState(null), [error, setError] = useState("");
   function cancel(message = "") {
     epoch.current++; const run = active.current; active.current = null;
     if (alive.current) { setBranch(""); setTarget(null); setError(message); }
-    if (run) api(`/sessions/${run.sid}/calibrations/${run.id}/cancel`, "POST", { event_id: newEvent() }, {}, { cleanup: true }).catch(() => { if (alive.current && context.current.snapshot.id === run.sid && context.current.available) context.current.onCancelFailure?.(); });
+    if (run) api(`/sessions/${run.sid}/calibrations/${run.id}/cancel`, "POST", { event_id: newEvent() }, {}, { cleanup: true }).then(()=>context.current.onTiming?.()).catch(() => { if (alive.current && context.current.snapshot.id === run.sid && context.current.available) context.current.onCancelFailure?.(); });
   }
   async function reload() {
     const token = ++readEpoch.current, sid = context.current.snapshot.id; setChecking(true); setReadError("");
@@ -26,8 +26,9 @@ export function useCalibration({ api, snapshot, available, onCancelFailure }) {
     setBranch(next); setError(""); let run;
     try {
       run = await api(`/sessions/${sid}/calibrations`, "POST", { event_id: newEvent(), expected_state_version: version, client_at: new Date().toISOString(), branch: next, profile: next === "gaze" ? "screen" : "center" });
-      if (!live()) { api(`/sessions/${sid}/calibrations/${run.id}/cancel`, "POST", { event_id: newEvent() }, {}, { cleanup: true }).catch(() => { if (alive.current && context.current.snapshot.id === sid && context.current.available) context.current.onCancelFailure?.(); }); return; }
+      if (!live()) { api(`/sessions/${sid}/calibrations/${run.id}/cancel`, "POST", { event_id: newEvent() }, {}, { cleanup: true }).then(()=>context.current.onTiming?.()).catch(() => { if (alive.current && context.current.snapshot.id === sid && context.current.available) context.current.onCancelFailure?.(); }); return; }
       active.current = { sid, id: run.id };
+      await context.current.onTiming?.();
       if (!run.steps?.length || run.steps.some(name => !Array.isArray(run.positions?.[name]) || run.positions[name].some(v => !Number.isFinite(v) || v < 0 || v > 1))) throw new Error("invalid-targets");
       for (let index = 0; index < run.steps.length; index++) {
         const name = run.steps[index]; if (!live()) return;
@@ -48,6 +49,7 @@ export function useCalibration({ api, snapshot, available, onCancelFailure }) {
       }
       const result = await api(`/sessions/${sid}/calibrations/${run.id}/finish`, "POST", { event_id: newEvent() });
       if (!live()) return;
+      await context.current.onTiming?.();
       active.current = null; setResults(old => ({ ...old, [next]: result }));
     } catch (e) {
       if (live()) {

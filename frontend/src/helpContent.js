@@ -1,7 +1,7 @@
 export const helpTopics=[
  {id:'start',title:'Bắt đầu phiên học',icon:'play',route:'sessions',action:'Mở Phiên học',text:'Đặt mục tiêu, chọn thời lượng và hoạt động. Chọn PDF nếu cần rồi Tạo và bắt đầu. Nếu một bước chưa thành công, kiểm tra phiên vừa tạo trước khi tạo lại.'},
  {id:'pdf',title:'Tài liệu PDF',icon:'pdf',route:'documents',action:'Mở thư viện PDF',text:'Thư viện hiển thị tối đa 10 PDF mỗi trang. Chọn Tải PDF lên để tải hoặc kéo thả trong hộp thoại. Thêm tài liệu vào phiên từ thư viện; file đã có không được tính vào số thêm mới.'},
- {id:'camera',title:'Camera và quyền riêng tư',icon:'user',route:'settings',action:'Mở Cài đặt',text:'Camera là tùy chọn. Bấm Bật camera trong phiên đang chạy, đọc thông báo và cấp quyền trình duyệt. Hiệu chỉnh Đầu và Hướng nhìn độc lập. Hiện thời gian hiệu chỉnh vẫn tính vào thời gian học.'},
+ {id:'camera',title:'Camera và quyền riêng tư',icon:'user',route:'settings',action:'Mở Cài đặt',text:'Camera là tùy chọn. Bấm Bật camera trong phiên đang chạy, đọc thông báo và cấp quyền trình duyệt. Hiệu chỉnh Đầu và Hướng nhìn độc lập. Thời gian thu mẫu hiệu chỉnh được tách riêng, không tính vào thời gian học.'},
  {id:'ab',title:'Đánh giá A/B',icon:'evaluation',route:'evaluation',action:'Mở Buổi đánh giá',text:'Đọc thông báo và xác nhận tham gia. Thực hiện lượt theo thứ tự của buổi, hoàn thành khảo sát sau mỗi lượt rồi khảo sát SUS khi được mở. Mã tài liệu đánh giá khác file PDF được chọn.'}
 ];
 export const faqs=[
