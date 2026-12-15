@@ -62,3 +62,19 @@ test("feedback and usefulness remain associated when new prompt arrives; no FE A
 test("cancel API failure stops camera instead of silently continuing collection",async({page})=>{
   await fixture(page,{noSamples:true,cancelError:true});await cameraOn(page);await gaze(page);await expect(page.getByText('0/5 mẫu hợp lệ',{exact:false})).toBeVisible();await page.getByRole('button',{name:'Hủy hiệu chỉnh',exact:true}).click();await expect(page.getByRole('alert')).toContainText('Camera đã tắt vì chưa xác nhận hủy hiệu chỉnh');await expect.poll(()=>page.evaluate(()=>window.trace.includes('track-stopped'))).toBe(true);await expect(page.getByRole('dialog')).toHaveCount(0);
 });
+
+
+test("closing calibration pauses timer but preserves camera until explicit stop", async ({page}) => {
+  await fixture(page); await cameraOn(page); await openWizard(page);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(await page.evaluate(()=>window.snapshot.status)).toBe('paused');
+  await expect.poll(()=>page.evaluate(()=>window.trace.includes('heartbeat'))).toBe(true);
+  expect(await page.evaluate(()=>window.trace.includes('track-stopped'))).toBe(false);
+  await expect(page.getByRole('button',{name:'Tắt camera',exact:true})).toBeVisible();
+  await page.evaluate(()=>window.setStatus('running'));
+  await expect(page.getByRole('button',{name:'Tắt camera',exact:true})).toBeVisible();
+  expect(await page.evaluate(()=>window.mediaCalls)).toBe(1);
+  await page.getByRole('button',{name:'Tắt camera',exact:true}).click();
+  expect(await page.evaluate(()=>window.trace.includes('track-stopped'))).toBe(true);
+});
