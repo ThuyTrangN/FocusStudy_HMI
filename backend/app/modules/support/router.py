@@ -158,3 +158,38 @@ def rate(sid: UUID, pid: UUID, body: Rating,
         raise ConflictError(str(exc), code="PROMPT_NOT_RATEABLE") from exc
     db.commit()
     return Rating(helpful=row.helpful)
+
+
+@router.post("/sessions/{sid}/away-reminders", status_code=201)
+def away_reminder(sid: UUID, body: Shown, user: UserModel = Depends(require_identity),
+                  db: Session = Depends(get_db)) -> Prompt:
+    """A displayed, client-reported reminder; never a camera observation."""
+    from datetime import timedelta
+    from sqlalchemy import select
+    from .service import utcnow, dt
+    Repository(db).lock()
+    study = _owned(sid, user, db)
+    old = db.get(PromptRow, str(body.event_id))
+    if old is not None:
+        if old.session_id != str(sid) or old.reason != "tab_away":
+            raise ConflictError("Mã lời nhắc đã được dùng.")
+        return _prompt(old)
+    _require_mutable(study)
+    if study.status != "running" or study.calibration_hold:
+        raise ConflictError("Phiên học hiện không chạy.")
+    service = SupportService(db)
+    now = utcnow()
+    previous = db.scalar(select(PromptRow).where(PromptRow.session_id == str(sid),
+        PromptRow.reason == "tab_away").order_by(PromptRow.eligible_at.desc()).limit(1))
+    if previous and now - dt(previous.eligible_at) < timedelta(minutes=3):
+        raise ConflictError("Lời nhắc rời tab đang trong thời gian giãn cách.")
+    row = service.create_prompt(sid, reason="tab_away", message_key="tab_away",
+        kind="page_visibility", choices=["return_to_study"], now=now)
+    if row is None:
+        db.commit()
+        raise ConflictError("Chưa đủ điều kiện lưu lời nhắc.")
+    row.id = str(body.event_id)
+    db.flush()
+    service.acknowledge_shown(sid, body.event_id, body.client_at, now=now)
+    db.commit()
+    return _prompt(row)

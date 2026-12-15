@@ -29,6 +29,7 @@ test("one desktop reminder per departure with a shared three-minute cooldown", a
   expect(await page.evaluate(() => window.desktopNotices.length)).toBe(0);
   await page.clock.fastForward(1_000); await expect(notice(page)).toBeVisible();
   expect(await page.evaluate(() => window.desktopNotices.length)).toBe(1);
+  await expect.poll(()=>page.evaluate(()=>window.calls.filter(c=>c.path.endsWith('/away-reminders')).length)).toBe(1);
   await page.clock.fastForward(90_000);
   expect(await page.evaluate(() => window.desktopNotices.length)).toBe(1);
   await show(page); expect(await page.evaluate(() => window.closedNotices)).toBe(1);
