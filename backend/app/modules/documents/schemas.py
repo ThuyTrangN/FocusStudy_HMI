@@ -8,3 +8,10 @@ class Document(Model):
     file_size: NonNegativeInt
     page_count: PositiveInt
     created_at: UTC
+
+
+from ...core.contracts import Page
+class NumberedDocumentPage(Page[Document]):
+    page: PositiveInt
+    total_items: NonNegativeInt
+    total_pages: NonNegativeInt

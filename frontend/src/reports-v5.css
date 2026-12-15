@@ -115,3 +115,10 @@
 .report-event-details .report-event-reason{color:#214b3f}
 
 .report-card .report-reading-note,.report-card .report-camera-details,.report-card .report-extra-events{border:0;border-top:1px solid #e5ece7;border-radius:0;background:transparent;box-shadow:none;padding:12px 0 0;margin:15px 0 0}.report-card .report-camera-details{border:0;padding:0;margin:0}
+
+.numbered-pagination{display:flex;align-items:center;justify-content:center;gap:7px;flex-wrap:wrap;margin:22px 0 12px}
+.numbered-pagination button{display:inline-flex;align-items:center;justify-content:center;min-width:36px;min-height:36px;padding:6px 10px;border:1px solid transparent;background:transparent;color:#096857;border-radius:8px;font-size:.84rem}
+.numbered-pagination button[aria-current="page"]{background:#daf2e7;border-color:#b9e2d1;font-weight:650}
+.numbered-pagination button:hover:not(:disabled){background:#edf7f1}
+.numbered-pagination button:disabled{opacity:.45}
+.numbered-pagination span{color:#63796f}
