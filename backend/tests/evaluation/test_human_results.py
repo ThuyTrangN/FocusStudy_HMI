@@ -21,7 +21,12 @@ def test_readable_answers_and_real_excel(ctx):
     x=api('GET','/admin/evaluations/export.xlsx?preview_token='+r['preview_token'])
     assert x.headers['content-type'].startswith('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
     wb=load_workbook(BytesIO(x.content))
-    assert set(wb.sheetnames)=={'Hướng dẫn','Buổi đánh giá','Phiên học','Khảo sát sau phiên','Khảo sát SUS','Góp ý và xử lý','Tổng hợp câu hỏi','Biểu đồ','Tổng quan kết quả','Cần bổ sung'}
+    assert set(wb.sheetnames)=={'Hướng dẫn','Buổi đánh giá','Phiên học','Khảo sát sau phiên','Khảo sát SUS','Góp ý và xử lý','Tổng hợp 1 dòng','Tổng hợp câu hỏi','Biểu đồ','Tổng quan kết quả','Cần bổ sung'}
+    assert wb['Tổng hợp 1 dòng'].max_row==2
+    wide_headers=[cell.value for cell in wb['Tổng hợp 1 dòng'][1]]
+    assert '[Điều kiện A] Bạn cảm thấy phiền đến mức nào?' in wide_headers
+    assert '[Cuối buổi] Điểm SUS (0–100)' in wide_headers
+    assert 'Ngày tạo (giờ VN)' in wide_headers
     assert wb.active.title=='Tổng quan kết quả'
     assert wb.worksheets[-1].title=='Hướng dẫn'
     assert wb['Tổng quan kết quả']['A6'].value==1
