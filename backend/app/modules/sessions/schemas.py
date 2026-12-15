@@ -67,6 +67,7 @@ class SessionSnapshot(CreateSession):
 
 
 class NumberedSessionPage(Model):
+    total_active_ms: NonNegativeInt = 0
     items: list[SessionSnapshot]
     page: PositiveInt
     limit: PositiveInt

@@ -117,10 +117,10 @@ class StudySessionModel(Base):
         CheckConstraint("condition IN ('A', 'B')", name="chk_study_sessions_condition"),
         Index("ix_study_sessions_owner_created", "owner_id", "created_at"),
         Index(
-            "uix_study_sessions_owner_open",
+            "uix_study_sessions_owner_engaged",
             "owner_id",
             unique=True,
-            sqlite_where=text("status IN ('ready', 'running', 'paused', 'break')"),
+            sqlite_where=text("status IN ('running', 'break')"),
         ),
     )
 
