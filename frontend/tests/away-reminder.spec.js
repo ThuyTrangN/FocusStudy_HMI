@@ -23,7 +23,7 @@ const hide = page => page.evaluate(() => window.setAwayHidden(true));
 const show = page => page.evaluate(() => window.setAwayHidden(false));
 const notice = page => page.getByRole("complementary", { name: "Nhắc quay lại phiên học" });
 
-test("one desktop reminder after 30 seconds, closes on return and rearms on next departure", async ({ page }) => {
+test("one desktop reminder per departure with a shared three-minute cooldown", async ({ page }) => {
   const errors = await setup(page);
   await hide(page); await page.clock.fastForward(29_000);
   expect(await page.evaluate(() => window.desktopNotices.length)).toBe(0);
@@ -34,6 +34,9 @@ test("one desktop reminder after 30 seconds, closes on return and rearms on next
   await show(page); expect(await page.evaluate(() => window.closedNotices)).toBe(1);
   await page.getByRole("button", { name: "Tiếp tục học", exact: true }).click();
   await expect(notice(page)).toHaveCount(0);
+  await hide(page); await page.clock.fastForward(30_000);
+  expect(await page.evaluate(() => window.desktopNotices.length)).toBe(1);
+  await show(page); await page.clock.fastForward(60_000);
   await hide(page); await page.clock.fastForward(30_000);
   expect(await page.evaluate(() => window.desktopNotices.length)).toBe(2);
   expect(errors).toEqual([]);
@@ -90,4 +93,20 @@ test("unmount cancels pending reminders", async ({ page }) => {
   await page.evaluate(() => window.unmount());
   await page.clock.fastForward(30_000);
   expect(await page.evaluate(() => window.desktopNotices.length)).toBe(0);
+});
+
+
+test("cooldown survives reloads and is shared across tabs for the same session", async ({page}) => {
+  await setup(page);
+  await hide(page); await page.clock.fastForward(30_000);
+  expect(await page.evaluate(()=>window.desktopNotices.length)).toBe(1);
+  await page.evaluate(()=>window.unmount());
+  await fixture(page);
+  await hide(page); await page.clock.fastForward(30_000);
+  expect(await page.evaluate(()=>window.desktopNotices.length)).toBe(0);
+  const other = await page.context().newPage();
+  await setup(other);
+  await hide(other); await other.clock.fastForward(30_000);
+  expect(await other.evaluate(()=>window.desktopNotices.length)).toBe(0);
+  await other.close();
 });

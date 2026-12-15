@@ -2,6 +2,21 @@ import React, { useEffect, useState } from "react";
 import { Bell, X } from "lucide-react";
 
 const DELAY_MS = 30_000;
+const COOLDOWN_MS = 3 * 60_000;
+const recentReminders = new Map();
+function claimReminder(sessionId) {
+  const key = `focusstudy:away-reminder:${sessionId}`;
+  const now = Date.now();
+  let last = recentReminders.get(key) ?? null;
+  try {
+    const stored = localStorage.getItem(key);
+    if (stored !== null && Number.isFinite(Number(stored))) last = Math.max(last ?? 0, Number(stored));
+  } catch {}
+  if (last !== null && now - last < COOLDOWN_MS) return false;
+  recentReminders.set(key, now);
+  try { localStorage.setItem(key, String(now)); } catch {}
+  return true;
+}
 const permissionState = () => typeof Notification === "undefined" ? "unsupported" : Notification.permission;
 
 // A page-visibility reminder only: no camera inference or attention claim.
@@ -18,6 +33,7 @@ export default function AwayReminder({ sessionId, active, sound = true }) {
     const remind = () => {
       if (awaySince === null || notified || Date.now() - awaySince < DELAY_MS) return;
       notified = true;
+      if (!claimReminder(sessionId)) return;
       setNotice(true);
       if (!document.hidden || permissionState() !== "granted") return;
       try {
@@ -55,7 +71,7 @@ export default function AwayReminder({ sessionId, active, sound = true }) {
   }
 
   return <div className="away-reminder">
-    <p className="camera-private-note">Khi học không camera, rời tab ít nhất 30 giây sẽ có lời nhắc quay lại mục tiêu.</p>
+    <p className="camera-private-note">Khi học không camera, rời tab ít nhất 30 giây sẽ có lời nhắc quay lại mục tiêu, tối đa một lần mỗi 3 phút.</p>
     {permission === "default" && <button type="button" onClick={allowNotifications}><Bell size={16}/>Cho phép nhắc khi rời tab</button>}
     {permission === "granted" && <p className="camera-private-note">Đã cho phép thông báo khi rời tab. Lời nhắc chỉ hoạt động khi phiên đang học và thông báo đang bật.</p>}
     {permission === "denied" && <p className="camera-private-note">Thông báo trình duyệt đang bị chặn. Bạn sẽ thấy lời nhắc khi quay lại; có thể cấp quyền trong cài đặt trang.</p>}
