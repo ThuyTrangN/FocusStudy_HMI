@@ -21,7 +21,12 @@ def test_readable_answers_and_real_excel(ctx):
     x=api('GET','/admin/evaluations/export.xlsx?preview_token='+r['preview_token'])
     assert x.headers['content-type'].startswith('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
     wb=load_workbook(BytesIO(x.content))
-    assert set(wb.sheetnames)=={'Hướng dẫn','Buổi đánh giá','Phiên học','Khảo sát sau phiên','Khảo sát SUS','Góp ý và xử lý','Tổng hợp câu hỏi','Biểu đồ','Tổng quan kết quả','Cần bổ sung'}
+    assert set(wb.sheetnames)=={'Hướng dẫn','Buổi đánh giá','Phiên học','Khảo sát sau phiên','Khảo sát SUS','Góp ý và xử lý','Tổng hợp 1 dòng','Tổng hợp câu hỏi','Biểu đồ','Tổng quan kết quả','Cần bổ sung'}
+    assert wb['Tổng hợp 1 dòng'].max_row==2
+    wide_headers=[cell.value for cell in wb['Tổng hợp 1 dòng'][1]]
+    assert '[Điều kiện A] Bạn cảm thấy phiền đến mức nào?' in wide_headers
+    assert '[Cuối buổi] Điểm SUS (0–100)' in wide_headers
+    assert 'Ngày tạo (giờ VN)' in wide_headers
     assert wb.active.title=='Tổng quan kết quả'
     assert wb.worksheets[-1].title=='Hướng dẫn'
     assert wb['Tổng quan kết quả']['A6'].value==1
@@ -116,3 +121,29 @@ def test_dashboard_numeric_ab_difference_and_single_group_selection(ctx):
     assert 'Chưa chọn nhóm Khảo sát' in wb.active['A7'].value
     assert 'Cần bổ sung' not in wb.sheetnames
 
+
+
+def test_wide_sheet_does_not_silently_choose_duplicate_attempts(ctx):
+    from copy import deepcopy
+    from backend.app.modules.evaluation.human_results import excel
+    eid,sid=complete(ctx);admin(ctx)
+    data=ctx['api']('GET','/admin/evaluations/results').json()
+    sessions=next(t for t in data['tables'] if t['key']=='sessions')
+    duplicate=deepcopy(sessions['rows'][0]);duplicate['session_id']='another-attempt'
+    duplicate['active']=999
+    sessions['rows'].append(duplicate)
+    wb=load_workbook(BytesIO(excel(data)))
+    assert wb['Tổng hợp 1 dòng'].max_row==2
+    assert wb['Phiên học'].max_row==4
+    assert any('Nhiều bản ghi (2)' in str(c.value) for row in wb['Tổng hợp 1 dòng'] for c in row)
+
+
+def test_excel_uses_actual_vietnam_local_time(ctx):
+    from backend.app.modules.evaluation.human_results import excel
+    from datetime import datetime
+    complete(ctx);admin(ctx)
+    data=ctx['api']('GET','/admin/evaluations/results').json()
+    next(t for t in data['tables'] if t['key']=='overview')['rows'][0]['created']='2026-12-15T00:30:00+00:00'
+    wb=load_workbook(BytesIO(excel(data)))
+    assert wb['Tổng hợp 1 dòng'].cell(2,5).value==datetime(2026,12,15,7,30)
+    assert wb['Buổi đánh giá'].cell(2,5).value==datetime(2026,12,15,7,30)
