@@ -23,12 +23,14 @@ def support_history(db,session,cutoff,active):
     for p,f,r in db.execute(select(PromptRow,FeedbackRow,RatingRow).outerjoin(FeedbackRow,FeedbackRow.prompt_id==PromptRow.id).outerjoin(RatingRow,RatingRow.prompt_id==PromptRow.id).where(PromptRow.session_id==session.id)):
         if stamp(datetime.fromisoformat(p.eligible_at))>cutoff:continue
         def visible(value):return value if value and stamp(datetime.fromisoformat(value))<=cutoff else None
-        prompts.append({'prompt_id':p.id,'policy_version':p.policy_version,'eligible_at':p.eligible_at,
+        prompts.append({'prompt_id':p.id,'policy_version':p.policy_version,'reason':p.reason,'status':p.status,
+            'eligible_at':p.eligible_at,
             'sent_at':visible(p.sent_at),'shown_at':visible(p.shown_at),
             'feedback_id':f.id if f and visible(f.created_at) else None,
             'feedback':f.choice if f and visible(f.created_at) else None,
             'feedback_at':visible(f.created_at) if f else None,
-            'rating_id':r.id if r and visible(r.created_at) else None})
+            'rating_id':r.id if r and visible(r.created_at) else None,
+            'helpful':r.helpful if r and visible(r.created_at) else None})
     return {'scope':'recorded_transitions_only','total_active_ms':duration(all_ranges) if delays or any(v.kind=='configuration' for v in rows) else None,
         'by_reason':[{'reason':k,'active_ms':duration(v)} for k,v in by_reason.items()],
         'decisions':decisions,'delays':delays,'links':prompts}

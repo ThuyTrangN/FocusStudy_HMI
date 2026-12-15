@@ -1,10 +1,10 @@
 import React,{useState} from 'react';
-import {measuredTime,dateTime} from './reportUi';
-import {eventNames} from './reportView';
+import {measuredTime,dateTime,compactActivityItems} from './reportUi';
+import {eventNames,feedbackNames} from './reportView';
 import {reportReason,reportSource} from './reportLabels';
 const consistent=(value,n,d)=>Number.isFinite(value)&&value>=0&&value<=1&&Math.abs(value-n/d)<0.000001;
 const percent=v=>`${(v*100).toLocaleString('vi-VN',{maximumFractionDigits:1})}%`;
-const eventLabel=e=>eventNames[e.type]||({session_calibration:'Hiệu chỉnh camera'}[e.type])||(e.category==='observation'?'Dấu hiệu khác được ghi nhận':'Hoạt động khác trong phiên');
+const eventLabel=e=>eventNames[e.type]||({session_calibration:'Hiệu chỉnh camera',support_prompt:'Nhắc học'}[e.type])||(e.category==='observation'?'Dấu hiệu khác được ghi nhận':'Hoạt động khác trong phiên');
 
 export function ReportObservation({report}){
  const coverage=report.availability?.coverage==='available';
@@ -15,7 +15,7 @@ export function ReportObservation({report}){
 
 export function ReportEvents({report,events,cursor}){
  const [filter,setFilter]=useState('');
- const rows=events.filter(e=>!filter||e.type===filter);
+ const rows=compactActivityItems(report,events,filter);
  return <article className="report-card report-events"><h2>Dấu hiệu đã ghi nhận</h2>
   {report.availability?.events!=='available'?<p>Chưa có dữ liệu dấu hiệu cho phiên này.</p>:report.event_totals.length?<div className="history-table-scroll" role="region" aria-label="Thống kê dấu hiệu" tabIndex={0}><table className="history-table"><thead><tr>{['Dấu hiệu','Số lần','Thời gian khi học'].map(t=><th key={t} scope="col">{t}</th>)}</tr></thead><tbody>{report.event_totals.map(row=><tr key={row.type}><td><button type="button" aria-pressed={filter===row.type} onClick={()=>setFilter(filter===row.type?'':row.type)}>{eventLabel({...row,category:'observation'})}</button></td><td>{row.count}</td><td>{measuredTime(row.duration_ms)}</td></tr>)}</tbody></table></div>:<p>Không ghi nhận dấu hiệu trong dữ liệu hiện có.</p>}
   <p className="report-footnote">Chọn một dấu hiệu để xem các lần đã ghi nhận. Các khoảng cùng lúc không cộng thêm vào tổng thời gian.</p>
@@ -25,10 +25,26 @@ export function ReportEvents({report,events,cursor}){
    {filter&&<p className="report-footnote">Danh sách này chỉ lọc những hoạt động đã tải; bảng phía trên tính đến thời điểm cập nhật báo cáo.</p>}
    {!rows.length&&<p>Chưa có hoạt động phù hợp trong phần đã tải.</p>}
    <ul className="report-event-details">{rows.map(e=>{
-    const start=Date.parse(e.start),end=Math.min(Date.parse(e.end||report.as_of),Date.parse(report.as_of)),instant=e.end===e.start,reason=reportReason(e.quality),prompt=e.source==='support';
+    if(e.kind==='prompt'){
+     const reason=reportReason(e.quality||(e.reason?{reason:e.reason}:null));
+     const ratingText=e.helpful===true?'Hữu ích':e.helpful===false?'Chưa hữu ích':'';
+     return <li key={e.id}><strong>Nhắc học</strong>
+      <p>{dateTime(e.start)}</p>
+      {reason&&<p className="report-event-reason">Lý do: {reason}</p>}
+      {e.feedback&&<p>Phản hồi của bạn: <strong>{feedbackNames[e.feedback]||'Đã phản hồi'}</strong>{ratingText?` · Đánh giá: ${ratingText}`:''}</p>}
+      {!e.feedback&&ratingText&&<p>Đánh giá: {ratingText}</p>}
+     </li>;
+    }
+    if(e.kind==='feedback'){
+     return <li key={e.id}><strong>Phản hồi lời nhắc</strong>
+      <p>{dateTime(e.start)}</p>
+      <p>Lựa chọn: <strong>{feedbackNames[e.feedback]||'Đã phản hồi'}</strong></p>
+     </li>;
+    }
+    const start=Date.parse(e.start),end=Math.min(Date.parse(e.end||report.as_of),Date.parse(report.as_of)),instant=e.end===e.start,reason=reportReason(e.quality);
     return <li key={e.id}><strong>{eventLabel(e)}</strong>
      <p>{instant?dateTime(e.start):`${dateTime(e.start)} – ${e.source_end_open||!e.end?'Chưa kết thúc · ghi nhận đến ':''}${dateTime(e.end||report.as_of)}`}{!instant&&<> · {measuredTime(Number.isFinite(start)&&Number.isFinite(end)?Math.max(0,end-start):null)}</>}</p>
-     {reason&&<p className="report-event-reason">{prompt?'Lý do nhắc':'Thông tin ghi nhận'}: {reason}</p>}
+     {reason&&<p className="report-event-reason">Thông tin ghi nhận: {reason}</p>}
      {e.category==='observation'&&<small>Nhận diện từ: {reportSource(e.source)}</small>}
     </li>;
    })}</ul>
