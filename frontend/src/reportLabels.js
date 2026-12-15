@@ -1,4 +1,5 @@
 const reasonLabels = {
+  tab_away: 'Rời trang học ít nhất 30 giây khi không dùng camera (do trình duyệt ghi nhận).',
   gaze_away: 'Ghi nhận hướng nhìn lệch khỏi vùng đã hiệu chỉnh.',
   looking_down: 'Ghi nhận hướng nhìn xuống.',
   head_down: 'Ghi nhận đầu cúi xuống.',

@@ -15,6 +15,7 @@ STATUS_LABELS = {
 }
 
 END_REASON_LABELS = {
+    "tab_away": "Rời trang học ít nhất 30 giây khi không dùng camera",
     "time_limit": "Hết thời gian dự kiến",
     "user_finish": "Bạn đã kết thúc phiên học",
     "user_cancel": "Bạn đã hủy phiên học",
@@ -35,6 +36,7 @@ OBSERVATION_LABELS = {
 }
 
 REASON_LABELS = {
+    "tab_away": "Rời trang học ít nhất 30 giây khi không dùng camera",
     "gaze_away": "Hướng nhìn lệch khỏi vùng học",
     "looking_down": "Hướng nhìn xuống",
     "head_down": "Đầu cúi xuống",

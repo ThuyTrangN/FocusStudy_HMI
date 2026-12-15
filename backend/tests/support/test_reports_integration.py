@@ -326,3 +326,27 @@ def test_merged_main_terminal_guards_preserve_support_receipts(client):
     shown = client.post(prompt + "/shown", json=dict(event_id=str(uuid4()), client_at=now().isoformat()))
     assert shown.status_code == 409
     assert shown.json()["error"]["code"] == "SESSION_TERMINATED"
+
+
+def test_away_reminder_saved_in_report_and_retry_is_idempotent(client):
+    url = start(client)
+    body = dict(event_id=str(uuid4()), client_at=now().isoformat())
+    response = client.post(url + "/away-reminders", json=body)
+    assert response.status_code == 201, response.text
+    assert response.json()["reason"] == "tab_away"
+    assert response.json()["status"] == "shown"
+    assert client.post(url + "/away-reminders", json=body).json() == response.json()
+    report = client.get(url + "/report").json()
+    assert report["prompt_stats"]["shown"] == 1
+    assert client.post(url + "/away-reminders", json=dict(event_id=str(uuid4()), client_at=now().isoformat())).status_code == 409
+    login(client, "another-learner")
+    assert client.post(url + "/away-reminders", json=body).status_code == 404
+
+
+def test_away_reminder_rejects_paused_or_disabled_session(client):
+    url = start(client)
+    assert client.put(url + "/support", json=dict(cmd(1), enabled=False)).status_code == 200
+    body = dict(event_id=str(uuid4()), client_at=now().isoformat())
+    assert client.post(url + "/away-reminders", json=body).status_code == 409
+    assert client.post(url + "/pause", json=cmd(1)).status_code == 200
+    assert client.post(url + "/away-reminders", json=body).status_code == 409
