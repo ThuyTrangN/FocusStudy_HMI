@@ -68,8 +68,8 @@ def test_create_and_snapshot_session(auth_client: TestClient):
     assert snap_data["active_ms"] == 0
 
 
-def test_single_open_session_constraint(auth_client: TestClient):
-    """Attempting to create a second active session returns 409 Conflict."""
+def test_multiple_ready_sessions_allowed(auth_client: TestClient):
+    """Multiple sessions can wait to start without ending earlier sessions."""
     body = {
         "goal": "Session 1",
         "planned_duration_ms": 1000000,
@@ -80,8 +80,8 @@ def test_single_open_session_constraint(auth_client: TestClient):
     assert resp1.status_code == 201
 
     resp2 = auth_client.post("/api/v1/sessions", json=body)
-    assert resp2.status_code == 409
-    assert resp2.json()["error"]["code"] == "ACTIVE_SESSION_EXISTS"
+    assert resp2.status_code == 201
+    assert resp2.json()["id"] != resp1.json()["id"]
 
 
 def test_list_sessions_and_filter(auth_client: TestClient):

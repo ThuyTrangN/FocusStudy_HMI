@@ -1,7 +1,7 @@
 """Readable survey results and Excel exports from the exact guarded CSV snapshot."""
 from collections import Counter, defaultdict
 import csv
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from io import BytesIO, StringIO
 import json
 from . import admin_views
@@ -12,7 +12,20 @@ STATUS={'not_started':'Chưa bắt đầu','in_progress':'Đang thực hiện','
         'awaiting_final':'Chờ khảo sát cuối buổi','complete':'Hoàn thành', 'ready':'Chờ bắt đầu',
         'running':'Đang học','paused':'Tạm dừng','break':'Đang nghỉ','completed':'Hoàn tất','cancelled':'Đã hủy',
         'not_submitted':'Chưa nộp','available':'Đã có câu trả lời','unsupported_version':'Chưa hỗ trợ phiên bản','invalid_payload':'Dữ liệu cần kiểm tra'}
-BASE=[('participant','Mã người tham gia'),('order','Thứ tự lượt'),('version','Phiên bản khảo sát'),('state','Trạng thái'),('submitted','Nộp lần đầu (UTC)')]
+BASE=[('participant','Mã người tham gia'),('order','Thứ tự lượt'),('version','Phiên bản khảo sát'),('state','Trạng thái'),('submitted','Nộp lần đầu (giờ VN)')]
+_VN_TZ = timezone(timedelta(hours=7))
+
+
+def _vn_dt(value):
+    if not isinstance(value, str):
+        return value
+    try:
+        parsed = datetime.fromisoformat(value.replace('Z', '+00:00'))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(_VN_TZ).replace(tzinfo=None)
+    except ValueError:
+        return value
 
 def text(value):
     if value is None: return 'Chưa trả lời'
@@ -84,9 +97,9 @@ def build(db,query):
             for key in ('difficulty_steps','actual_experience','expected_experience','prompt_exposure','prompt_timeliness','prompt_clarity','comments','improvement_priority'):
                 row[key]=translated(key,values.get(key)) if f['status']=='available' else ('Chưa trả lời' if f['status']=='not_submitted' else 'Chưa diễn giải')
             feedback.append(row)
-    tables=[table('overview','Buổi đánh giá',[('participant','Mã người tham gia'),('order','Thứ tự lượt'),('state','Trạng thái'),('protocol','Phiên bản quy trình'),('created','Ngày tạo (UTC)'),('evaluation_id','Mã buổi hệ thống')],overview)]
+    tables=[table('overview','Buổi đánh giá',[('participant','Mã người tham gia'),('order','Thứ tự lượt'),('state','Trạng thái'),('protocol','Phiên bản quy trình'),('created','Ngày tạo (giờ VN)'),('evaluation_id','Mã buổi hệ thống')],overview)]
     if 'sessions' in groups:
-        tables.append(table('sessions','Phiên học',[('participant','Mã người tham gia'),('condition','Lượt'),('state','Trạng thái'),('active','Học thực tế (phút)'),('paused','Tạm dừng (phút)'),('break','Nghỉ (phút)'),('planned','Dự kiến (phút)'),('started','Bắt đầu (UTC)'),('ended','Kết thúc (UTC)'),('session_id','Mã phiên hệ thống')],sessions))
+        tables.append(table('sessions','Phiên học',[('participant','Mã người tham gia'),('condition','Lượt'),('state','Trạng thái'),('active','Học thực tế (phút)'),('paused','Tạm dừng (phút)'),('break','Nghỉ (phút)'),('planned','Dự kiến (phút)'),('started','Bắt đầu (giờ VN)'),('ended','Kết thúc (giờ VN)'),('session_id','Mã phiên hệ thống')],sessions))
     if 'surveys' in groups:
         tables.append(table('session_surveys','Khảo sát sau phiên',BASE[:2]+[('condition','Lượt')]+BASE[2:]+session_questions+[('session_id','Mã phiên hệ thống')],answers))
         tables.append(table('sus','Khảo sát SUS',BASE+[(f'sus_{n+1}',f'{n+1}. {label}') for n,label in enumerate(CATALOG['sus_questions'])]+[('sus_score','Điểm SUS (0–100)'),('evaluation_id','Mã buổi hệ thống')],finals))
@@ -107,16 +120,104 @@ def build(db,query):
     return dict(total_evaluations=len(records),total_responses=sum(v['responses'] for v in summaries),missing_surveys=missing,
         unsupported_surveys=unsupported,as_of=as_of,captured_at=captured,preview_token=token,groups=groups,tables=tables,summaries=summaries)
 
+def _append_wide_sheet(wb, data):
+    tables = {t['key']: t['rows'] for t in data['tables']}
+    groups = set(data['groups'])
+    overview = tables.get('overview', [])
+    def unique_index(rows, keys):
+        buckets = defaultdict(list)
+        for row in rows:
+            buckets[tuple(row[k] for k in keys)].append(row)
+        result = {}
+        for key, values in buckets.items():
+            if len(values) == 1:
+                result[key] = values[0]
+            else:
+                # Preserve every attempt in detail sheets, never silently pick one.
+                warning = f'Nhiều bản ghi ({len(values)}): xem trang chi tiết'
+                result[key] = {field: warning for value in values for field in value}
+        return result
+    sessions_by = unique_index(tables.get('sessions', []), ('evaluation_id', 'condition'))
+    surveys_by = unique_index(tables.get('session_surveys', []), ('evaluation_id', 'condition'))
+    sus_by = {key[0]: value for key, value in unique_index(tables.get('sus', []), ('evaluation_id',)).items()}
+    fb_by = unique_index(tables.get('feedback', []), ('evaluation_id', 'condition'))
+
+    headers = ['Mã người tham gia', 'Thứ tự lượt', 'Trạng thái buổi', 'Phiên bản quy trình', 'Ngày tạo (giờ VN)']
+    if 'sessions' in groups:
+        for c in ('A', 'B'):
+            headers += [
+                f'[Điều kiện {c}] Trạng thái phiên',
+                f'[Điều kiện {c}] Học thực tế (phút)',
+                f'[Điều kiện {c}] Tạm dừng (phút)',
+                f'[Điều kiện {c}] Nghỉ (phút)',
+                f'[Điều kiện {c}] Bắt đầu (giờ VN)',
+                f'[Điều kiện {c}] Kết thúc (giờ VN)',
+            ]
+    if 'surveys' in groups:
+        for c in ('A', 'B'):
+            headers += [f'[Điều kiện {c}] Phiên bản khảo sát', f'[Điều kiện {c}] Trạng thái khảo sát']
+            headers += [f'[Điều kiện {c}] {label}' for _, label in CATALOG['session_questions']]
+        headers += ['[Cuối buổi] Phiên bản SUS', '[Cuối buổi] Trạng thái SUS', '[Cuối buổi] Điểm SUS (0–100)']
+        headers += [f'[Cuối buổi] {n+1}. {label}' for n, label in enumerate(CATALOG['sus_questions'])]
+    fb_labels = CATALOG.get('feedback_labels', {})
+    if 'feedback' in groups:
+        for c in ('A', 'B'):
+            headers += [
+                f'[Góp ý {c}] {fb_labels.get("difficulty_steps", "Bước gặp khó khăn")}',
+                f'[Góp ý {c}] {fb_labels.get("actual_experience", "Trải nghiệm thực tế")}',
+                f'[Góp ý {c}] {fb_labels.get("expected_experience", "Trải nghiệm mong đợi")}',
+                f'[Góp ý {c}] {fb_labels.get("prompt_exposure", "Thấy lời nhắc")}',
+                f'[Góp ý {c}] {fb_labels.get("prompt_timeliness", "Đúng lúc")}',
+                f'[Góp ý {c}] {fb_labels.get("prompt_clarity", "Rõ ràng")}',
+                f'[Góp ý {c}] Trạng thái xử lý',
+            ]
+        headers += [
+            f'[Góp ý cuối buổi] {fb_labels.get("improvement_priority", "Ưu tiên cải thiện")}',
+            '[Góp ý cuối buổi] Nhận xét',
+            '[Góp ý cuối buổi] Trạng thái xử lý',
+        ]
+    headers.append('Mã buổi hệ thống')
+
+    sheet = wb.create_sheet('Tổng hợp 1 dòng')
+    sheet.append(headers)
+    for e in overview:
+        eid = e['evaluation_id']
+        row = [e['participant'], e['order'], e['state'], e['protocol'], _vn_dt(e.get('created'))]
+        if 'sessions' in groups:
+            for c in ('A', 'B'):
+                s = sessions_by.get((eid, c)) or {}
+                row += [s.get('state', 'Chưa tạo'), s.get('active', ''), s.get('paused', ''), s.get('break', ''),
+                        _vn_dt(s.get('started', '')), _vn_dt(s.get('ended', ''))]
+        if 'surveys' in groups:
+            for c in ('A', 'B'):
+                sv = surveys_by.get((eid, c)) or {}
+                row += [sv.get('version', 'Chưa có'), sv.get('state', 'Chưa nộp')]
+                row += [sv.get(key, 'Chưa trả lời') for key, _ in CATALOG['session_questions']]
+            su = sus_by.get(eid) or {}
+            row += [su.get('version', 'Chưa có'), su.get('state', 'Chưa nộp'), su.get('sus_score', 'Chưa tính được')]
+            row += [su.get(f'sus_{n+1}', 'Chưa trả lời') for n in range(10)]
+        if 'feedback' in groups:
+            for c in ('A', 'B'):
+                fb = fb_by.get((eid, c)) or {}
+                row += [fb.get('difficulty_steps', ''), fb.get('actual_experience', ''), fb.get('expected_experience', ''),
+                        fb.get('prompt_exposure', ''), fb.get('prompt_timeliness', ''), fb.get('prompt_clarity', ''),
+                        fb.get('handled', '')]
+            ff = fb_by.get((eid, 'Cuối buổi')) or {}
+            row += [ff.get('improvement_priority', ''), ff.get('comments', ''), ff.get('handled', '')]
+        row.append(eid)
+        sheet.append(row)
+
+
 def excel(data):
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment
     from openpyxl.utils import get_column_letter
     wb=Workbook();info=wb.active;info.title='Hướng dẫn'
     for row in [ ['FocusStudy — Kết quả đánh giá'],['Số buổi',data['total_evaluations']],['Số phản hồi hợp lệ',data['total_responses']],
-        ['Thời điểm chụp dữ liệu (UTC)',str(data['captured_at'])],['Quy tắc','Mỗi dòng là một buổi/phiên/khảo sát hiện tại; không đếm revision như phản hồi mới.'],
+        ['Thời điểm chụp dữ liệu (giờ VN)',str(_vn_dt(str(data['captured_at'])))],['Quy tắc','Mỗi dòng là một buổi/phiên/khảo sát hiện tại; không đếm revision như phản hồi mới.'],
         ['Thang điểm','Câu khảo sát 1–5 là đáp án gốc; SUS 0–100 là điểm khả dụng, không phải điểm tập trung.'],
         ['Dữ liệu thiếu','Chưa trả lời, chưa đủ trải nghiệm và chưa diễn giải được giữ riêng, không thay bằng 0.'],
-        ['Phạm vi','Chỉ nhóm đã chọn; không chứa PDF cá nhân hoặc ảnh/video camera.'],['Múi giờ','Các cột thời gian trong tệp dùng UTC.'] ]:
+        ['Phạm vi','Chỉ nhóm đã chọn; không chứa PDF cá nhân hoặc ảnh/video camera.'],['Múi giờ','Các cột thời gian trong tệp dùng giờ Việt Nam (UTC+7).'] ]:
         info.append(row)
     for source in data['tables']:
         sheet=wb.create_sheet(source['title'][:31]);sheet.append([c['label'] for c in source['columns']])
@@ -125,10 +226,10 @@ def excel(data):
             for col in source['columns']:
                 value=row.get(col['key'],'')
                 if col['key'] in ('submitted','created','started','ended') and isinstance(value,str):
-                    try: value=datetime.fromisoformat(value.replace('Z','+00:00')).replace(tzinfo=None)
-                    except ValueError: pass
+                    value=_vn_dt(value)
                 values.append(value)
             sheet.append(values)
+    _append_wide_sheet(wb, data)
     stats=wb.create_sheet('Tổng hợp câu hỏi');stats.append(['Loại khảo sát','Lượt','Phiên bản','Câu hỏi','Phản hồi','Điểm 1','Điểm 2','Điểm 3','Điểm 4','Điểm 5','Thiếu / chưa đủ trải nghiệm'])
     for group in data['summaries']:
         for q in group['questions']:stats.append(['Sau phiên' if group['kind']=='session' else 'SUS',group['condition'] or 'Cuối buổi',group['version'],q['label'],q['count']]+[c['count'] for c in q['choices']]+[q['missing']])

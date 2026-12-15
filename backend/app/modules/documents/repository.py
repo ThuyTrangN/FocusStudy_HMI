@@ -1,4 +1,4 @@
-from sqlalchemy import select
+from sqlalchemy import select,func
 from .models import DocumentRecord
 
 class Repository:
@@ -24,3 +24,9 @@ class Repository:
     def delete(self, record):
         self.session.delete(record)
         self.session.flush()
+
+
+    def count(self,user_id,query):
+        stmt=select(func.count()).select_from(DocumentRecord).where(DocumentRecord.owner_id==str(user_id))
+        if query:stmt=stmt.where(DocumentRecord.filename.contains(query,autoescape=True))
+        return self.session.scalar(stmt)

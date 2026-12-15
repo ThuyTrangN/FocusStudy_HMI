@@ -43,3 +43,13 @@ def test_cutoff_and_owner_scope(history_ctx):
     assert own['items']==[] and own['total_items']==0
     client.cookies.clear()
     assert client.get('/api/v1/sessions?page=1').status_code==401
+
+
+def test_total_active_time_covers_all_filtered_pages(history_ctx):
+    client,_=history_ctx
+    all_rows=client.get('/api/v1/sessions?limit=100&status=completed&status=cancelled').json()['items']
+    page=client.get('/api/v1/sessions?page=1&limit=1&status=completed&status=cancelled').json()
+    assert page['total_items']==len(all_rows)
+    assert page['total_active_ms']==sum(s['active_ms'] for s in all_rows)
+    empty=client.get('/api/v1/sessions?page=1&q=absent&status=completed&status=cancelled').json()
+    assert empty['total_active_ms']==0

@@ -7,7 +7,7 @@ from starlette.exceptions import HTTPException
 from ...core.contracts import Page
 from ...core.errors import AppError
 from .file_storage import move_no_replace
-from .schemas import Document
+from .schemas import Document,NumberedDocumentPage
 from .models import DocumentRecord
 from .repository import Repository
 
@@ -60,13 +60,22 @@ def upload(db, user_id, file, filename, storage) -> Document:
         raise
 
 
-def list_documents(db, user_id, cursor=None, limit=20, query=None):
+def list_documents(db, user_id, cursor=None, limit=20, query=None, page=None):
     try:
         offset = int(cursor) if cursor is not None else 0
         if offset < 0 or not 1 <= limit <= 100:
             raise ValueError()
     except (ValueError, TypeError):
         raise HTTPException(422, "Cursor hoặc limit không hợp lệ.") from None
+    if page is not None:
+        if cursor is not None or type(page) is not int or page<1:
+            raise HTTPException(422,"Không thể kết hợp page và cursor.")
+        connection=db.connection()
+        if not connection.connection.driver_connection.in_transaction:connection.exec_driver_sql('BEGIN')
+        total=Repository(db).count(user_id,query);pages=(total+limit-1)//limit
+        current=min(page,max(1,pages));offset=(current-1)*limit
+        rows=Repository(db).list(user_id,offset,limit,query)
+        return NumberedDocumentPage(items=[dto(x) for x in rows],next_cursor=str(offset+limit) if current<pages else None,page=current,total_items=total,total_pages=pages)
     rows = Repository(db).list(user_id, offset, limit + 1, query)
     return Page[Document](items=[dto(x) for x in rows[:limit]], next_cursor=str(offset + limit) if len(rows) > limit else None)
 

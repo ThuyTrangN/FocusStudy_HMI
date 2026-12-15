@@ -1,0 +1,17 @@
+import {test,expect} from '@playwright/test';
+import fs from 'node:fs';
+import {api,raw,login,nav,command,uploadApi} from './document-helpers';
+const dir='../data/pagination/screenshots';fs.mkdirSync(dir,{recursive:true});
+test('three lists use numbered pages, correct totals, search and deletion fallback',async({page})=>{
+ test.setTimeout(120000);await page.setViewportSize({width:1440,height:1000});await login(page);
+ for(let i=0;i<41;i++){let s=await api(page,'POST','/sessions',{goal:`Phiên phân trang ${i}`,condition:'A',activity_mode:'reading',planned_duration_ms:1500000});await command(page,s,'cancel');}
+ await nav(page,'Lịch sử');const history=page.getByRole('navigation',{name:'Phân trang lịch sử',exact:true});await expect(history.getByRole('button',{name:'Trang lịch sử 9',exact:true})).toBeVisible();await expect(page.getByLabel('Số phiên mỗi trang',{exact:true})).toHaveCount(0);await expect(page.getByLabel('Đến trang lịch sử',{exact:true})).toHaveCount(0);await history.getByRole('button',{name:'Trang lịch sử 9',exact:true}).click();await expect(page.locator('.history-table tbody tr')).toHaveCount(1);await expect(history.getByRole('button',{name:'Trang lịch sử sau',exact:true})).toBeDisabled();await history.screenshot({path:dir+'/01-history.png'});
+ await nav(page,'Phiên học');await expect(page.locator('.sessions-cards > li')).toHaveCount(0);await expect(page.getByRole('button',{name:'Xem lịch sử học tập',exact:true})).toBeVisible();
+
+ for(let i=0;i<41;i++)await uploadApi(page,`Tài liệu ${i}.pdf`);
+ const fifth=await api(page,'GET','/documents?page=5&limit=10');expect(fifth.total_items).toBe(41);expect(fifth.total_pages).toBe(5);expect(fifth.items).toHaveLength(1);expect((await raw(page,'GET','/documents?page=0')).status).toBe(422);expect((await raw(page,'GET','/documents?page=1&cursor=0')).status).toBe(422);expect((await api(page,'GET','/documents?page=99&limit=10')).page).toBe(5);expect((await api(page,'GET','/documents?page=1&query=%25')).total_items).toBe(0);
+ await nav(page,'Thư viện PDF');const library=page.getByRole('navigation',{name:'Phân trang thư viện PDF',exact:true});await expect(page.locator('.library-file-list > li')).toHaveCount(10);await library.getByRole('button',{name:'Trang thư viện PDF 5',exact:true}).click();await expect(page.locator('.library-file-list > li')).toHaveCount(1);await expect(library.getByRole('button',{name:'Trang thư viện PDF sau',exact:true})).toBeDisabled();await page.screenshot({path:dir+'/02-library-desktop.png',fullPage:true});
+ await api(page,'DELETE','/documents/'+fifth.items[0].id);await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await expect(library.getByRole('button',{name:'Trang thư viện PDF 4',exact:true})).toHaveAttribute('aria-current','page');await expect(page.locator('.library-file-list > li')).toHaveCount(10);
+ await page.getByLabel('Tìm kiếm tài liệu theo tên tệp',{exact:true}).fill('Tài liệu 40.pdf');await page.locator('.library-search').getByRole('button',{name:'Tìm kiếm',exact:true}).click();await expect(page.locator('.library-file-list > li')).toHaveCount(1);await expect(library.getByRole('button',{name:'Trang thư viện PDF 1',exact:true})).toHaveAttribute('aria-current','page');
+ await page.setViewportSize({width:390,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await page.screenshot({path:dir+'/03-library-mobile.png',fullPage:true});
+});

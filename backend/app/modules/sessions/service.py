@@ -157,14 +157,6 @@ def create(body: CreateSession, user: UserModel, db: Session) -> SessionSnapshot
         from ..evaluation.service import validate_link
         validate_link(db, user.id, body.evaluation_id, body.condition)
 
-    open_session = repo.get_open_session_for_user(user.id)
-    if open_session:
-        raise ConflictError(
-            code="ACTIVE_SESSION_EXISTS",
-            message="Nguoi dung dang co mot phien hoc chua ket thuc.",
-            details={"active_session_id": open_session.id},
-        )
-
     # Validate document owner if initial document_id is provided
     if body.document_id:
         documents_service.get_owned_document(db, user.id, body.document_id)
@@ -199,8 +191,8 @@ def create(body: CreateSession, user: UserModel, db: Session) -> SessionSnapshot
     except IntegrityError:
         db.rollback()
         raise ConflictError(
-            code="ACTIVE_SESSION_EXISTS",
-            message="Nguoi dung dang co mot phien hoc chua ket thuc.",
+            code="SESSION_CREATE_CONFLICT",
+            message="Chưa tạo được phiên do dữ liệu thay đổi. Hãy kiểm tra danh sách phiên trước khi thử lại.",
         ) from None
     db.refresh(study_session)
 
@@ -373,6 +365,7 @@ def list_sessions(
         return NumberedSessionPage(
             items=ordered[offset:offset + limit], page=page, limit=limit,
             total_items=total, total_pages=pages, as_of=as_of,
+            total_active_ms=sum(s.active_ms for s in snapshots),
             has_previous=page > 1 and pages > 0, has_next=page < pages,
         )
 
@@ -607,6 +600,18 @@ def execute_lifecycle_command(
 
     # 3. State transition rule check
     next_status = "running" if action == "resume" and session.status == "running" and session.calibration_hold else validate_transition(session.status, action)
+
+    # Ready/paused sessions may coexist; only one study/break timer may run.
+    if next_status in ("running", "break"):
+        other = db.scalar(select(StudySessionModel).where(
+            StudySessionModel.owner_id == user.id,
+            StudySessionModel.id != session.id,
+            StudySessionModel.status.in_(("running", "break")),
+        ))
+        if other is not None and not finish_due(db, other):
+            raise ConflictError(code="ACTIVE_SESSION_EXISTS",
+                message="Một phiên khác đang học hoặc đang nghỉ. Tạm dừng phiên đó trước khi bắt đầu phiên này.",
+                details={"active_session_id": other.id})
 
     # 4. Timer interval handling
     now = datetime.now(timezone.utc)

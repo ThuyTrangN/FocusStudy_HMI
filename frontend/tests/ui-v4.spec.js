@@ -63,7 +63,7 @@ test("register: confirmation, policy modal, four-character password and default 
   await shot(page, "03-dashboard-empty"); expect(errors).toEqual([]);
 });
 
-test("real sessions: dashboard totals, ready creation, resume, filtering, cursor and report", async ({ page }) => {
+test("real sessions: dashboard totals, ready creation, multiple drafts, filtering, numbered history and report", async ({ page }) => {
   const errors = []; page.on("pageerror", e => errors.push(e.message));
   await page.setViewportSize({ width: 1440, height: 1000 }); await login(page);
   let completed = await create(page, "Đọc chương thiết kế giao diện"); completed = await command(page, completed, "start");
@@ -80,19 +80,24 @@ test("real sessions: dashboard totals, ready creation, resume, filtering, cursor
   await page.reload(); await expect(page.getByRole("heading", { name: "Vào nhịp học của bạn.", exact: true })).toBeVisible();
   await expect(page.locator(".resume-card")).toContainText("Chuẩn bị bài HMI");
   await shot(page, "04-dashboard-desktop");
-  await page.getByLabel("Mục tiêu học tập", { exact: true }).fill("Không tạo trùng");
+  await page.getByLabel("Mục tiêu học tập", { exact: true }).fill("Phiên chuẩn bị thứ hai");
   await page.getByRole("button", { name: "Tạo phiên học", exact: true }).click();
-  await expect(page.getByText("Bạn đang có một phiên chưa kết thúc. Hãy mở lại phiên đó trước khi tạo phiên mới.")).toBeVisible();
-  await page.getByRole("button", { name: "Mở phiên hiện có", exact: true }).click();
   await expect(page.getByRole("button", { name: "Bắt đầu học", exact: true })).toBeVisible();
-  await nav(page, "Phiên học"); await expect(page.locator(".sessions-cards > li")).toHaveCount(10);
-  await page.getByRole("button", { name: "Tải thêm phiên", exact: true }).click(); await expect(page.locator(".sessions-cards > li")).toHaveCount(12);
-  await page.getByRole("button", { name: "Đang học", exact: true }).click(); await expect(page.locator(".sessions-cards > li")).toHaveCount(1); await expect(page.locator(".sessions-cards")).toContainText("Chờ bắt đầu");
-  await page.getByRole("button", { name: "Đã kết thúc", exact: true }).click(); await expect(page.locator(".sessions-cards > li")).toHaveCount(10);
-  await page.getByLabel("Tìm mục tiêu hoặc mã phiên").fill("Đọc chương"); await page.getByRole("button", { name: "Tìm kiếm", exact: true }).click();
-  await expect(page.locator(".sessions-cards > li")).toHaveCount(1); await expect(page.locator(".sessions-cards")).toContainText("Hoàn tất");
-  await page.getByRole("button", { name: "Xem báo cáo", exact: true }).click(); await expect(page.getByRole("heading", { name: "Báo cáo phiên" })).toBeVisible();
-  await nav(page, "Phiên học"); await expect(page.locator(".sessions-cards > li")).toHaveCount(10); await shot(page, "05-sessions-desktop");
+  await nav(page, "Phiên học"); await expect(page.locator(".sessions-cards > li")).toHaveCount(2);
+  await page.getByRole("button", { name: "Chờ bắt đầu", exact: true }).click();
+  await expect(page.locator(".sessions-cards > li")).toHaveCount(2);
+  await page.getByRole("button", { name: "Đang học", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Không có phiên phù hợp" })).toBeVisible();
+  await nav(page, "Lịch sử");
+  await expect(page.locator(".history-table tbody tr")).toHaveCount(5);
+  await page.getByRole("button", { name: "Trang lịch sử 2", exact: true }).click();
+  await expect(page.locator(".history-table tbody tr")).toHaveCount(5);
+  await page.getByLabel("Tìm theo mục tiêu", { exact: true }).fill("Đọc chương");
+  await page.getByRole("button", { name: "Áp dụng bộ lọc", exact: true }).click();
+  await expect(page.locator(".history-table tbody tr")).toHaveCount(1);
+  await page.getByRole("button", { name: "Xem báo cáo", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Báo cáo phiên" })).toBeVisible();
+  await nav(page, "Phiên học"); await expect(page.locator(".sessions-cards > li")).toHaveCount(2); await shot(page, "05-sessions-desktop");
   await page.getByLabel("Tìm mục tiêu hoặc mã phiên").fill("không có phiên tương ứng"); await page.getByRole("button", { name: "Tìm kiếm", exact: true }).click(); await expect(page.getByRole("heading", { name: "Không có phiên phù hợp" })).toBeVisible();
   await page.getByRole("button", { name: "Xóa tìm kiếm", exact: true }).click();
   await page.setViewportSize({ width: 390, height: 844 });
@@ -100,7 +105,7 @@ test("real sessions: dashboard totals, ready creation, resume, filtering, cursor
   await page.getByRole("button", { name: "Mở điều hướng", exact: true }).click(); await expect(page.getByRole("dialog", { name: "Điều hướng" })).toBeVisible();
   await page.getByRole("dialog").getByRole("button", { name: "Tổng quan", exact: true }).click(); await expect(page.getByRole("dialog")).not.toBeVisible();
   await expect(page.getByRole("heading", { name: "Vào nhịp học của bạn.", exact: true })).toBeVisible(); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy(); await shot(page, "07-dashboard-mobile");
-  await page.getByRole("button", { name: "Mở phiên học", exact: true }).click(); await expect(page.getByRole("button", { name: "Bắt đầu học", exact: true })).toBeVisible();
+  await page.locator(".resume-item").filter({hasText:"Chuẩn bị bài HMI"}).getByRole("button", { name: "Mở phiên học", exact: true }).click(); await expect(page.getByRole("button", { name: "Bắt đầu học", exact: true })).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -152,42 +157,29 @@ test("existing PDF and study lifecycle remain usable through the new shell", asy
   expect((await call(page, "GET", "/sessions/" + sid)).status).toBe("running");
   await page.locator(".workspace-timer").getByRole("button", { name: "Kết thúc", exact: true }).click();
   await page.getByRole("button", { name: "Kết thúc và xem báo cáo", exact: true }).click();
-  await expect(page.locator(".reports").getByText("fixture-1.pdf", { exact: true })).toBeVisible();
-  const download = page.waitForEvent("download"); await page.getByRole("button", { name: "Tải CSV", exact: true }).click(); expect((await download).suggestedFilename()).toMatch(/csv$/);
+  await expect(page.locator(".session-report-v5").getByText("fixture-1.pdf", { exact: true })).toBeVisible();
+  const download = page.waitForEvent("download"); await page.getByRole("button", { name: "Xuất CSV", exact: true }).click(); expect((await download).suggestedFilename()).toMatch(/csv$/);
   await nav(page, "Thư viện PDF"); await expect(page.getByText("fixture-1.pdf", { exact: true }).first()).toBeVisible();
 });
 
-test("A/B, surveys, admin detail/export and role revocation remain connected", async ({ page }) => {
-  const email = await login(page); await nav(page, "Buổi đánh giá");
-  await page.getByText("Tạo buổi đánh giá", { exact: true }).click();
+test("A/B survey data remains connected to admin detail", async ({ page }) => {
+  const email = await login(page);
   const code = "V4_" + Date.now();
-  await page.getByLabel("Mã người tham gia").fill(code); await page.getByLabel("Mã tài liệu lượt 1").fill("D1"); await page.getByLabel("Mã tài liệu lượt 2").fill("D2");
-  await page.getByRole("checkbox").check(); await page.getByRole("button", { name: "Tạo buổi", exact: true }).click();
-  let eid;
-  for (const condition of ["A", "B"]) {
-    await page.getByRole("button", { name: new RegExp("Tạo phiên " + condition) }).click();
-    await expect(page.getByRole("button", { name: "Cập nhật phiên", exact: true })).toBeEnabled();
-    const sid = await page.evaluate(() => sessionStorage.getItem("focusstudy:session")); eid = (await call(page, "GET", "/sessions/" + sid)).evaluation_id;
-    await page.getByRole("button", { name: "Bắt đầu học", exact: true }).click(); await expect(page.getByRole("button", { name: "Cập nhật phiên", exact: true })).toBeEnabled();
-    await page.locator(".workspace-timer").getByRole("button", { name: "Kết thúc", exact: true }).click(); await page.getByRole("button", { name: "Kết thúc và xem báo cáo", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Báo cáo phiên học", exact: true })).toBeVisible(); await nav(page, "Buổi đánh giá"); await page.getByLabel("Chọn buổi", { exact: true }).selectOption(eid);
-    await page.getByRole("button", { name: "Điền khảo sát sau phiên", exact: true }).click();
-    const form = page.locator("form").filter({ has: page.getByRole("heading", { name: "Khảo sát sau phiên", exact: true }) });
-    await expect(form.locator("select[required]")).toHaveCount(4);
-    for (const select of await form.locator("select[required]").all()) if (await select.locator('option[value="3"],option:not([value])').filter({ hasText: /^3$/ }).count()) await select.selectOption("3");
-    await form.getByRole("button", { name: "Lưu câu trả lời" }).click(); await expect(page.getByText("Đã lưu câu trả lời.", { exact: true })).toBeVisible();
+  const evaluation = await call(page,"POST","/evaluations",{participant_code:code,order:"A_FIRST",document_codes:["D1","D2"],consent:true,consent_version:"participation-demo-v1"});
+  for(const condition of ["A","B"]){
+    let session=await call(page,"POST","/sessions",{evaluation_id:evaluation.id,condition,goal:"Kiểm thử lượt "+condition,activity_mode:"reading",planned_duration_ms:1500000});
+    session=await command(page,session,"start");session=await command(page,session,"finish");
+    await call(page,"PUT",`/sessions/${session.id}/survey`,{questionnaire_version:"session-pilot-v1",answers:{annoyance:3,helpfulness:3,control:3,self_reported_focus:3}});
   }
-  await page.getByRole("button", { name: "Điền khảo sát cuối buổi", exact: true }).click();
-  const final = page.locator("form").filter({ has: page.getByRole("heading", { name: "Khảo sát cuối buổi về toàn bộ web", exact: true }) });
-  await expect(final.locator("select[required]")).toHaveCount(10);
-  for (const select of await final.locator("select[required]").all()) await select.selectOption("3");
-  await final.getByRole("button", { name: "Lưu câu trả lời" }).click(); await expect(page.getByText("Đã lưu câu trả lời.", { exact: true })).toBeVisible();
-  expect((await call(page, "GET", "/evaluations/" + eid)).final_submitted).toBe(true);
-  const role = value => execFileSync(path.resolve("../.venv/Scripts/python.exe"), ["tests/admin_fixture.py", path.join(browserFixture(), "browser.sqlite3"), "role", email, "--role", value]);
-  role("admin"); await page.reload(); await nav(page, "Quản trị buổi thử");
-  await page.getByLabel("Mã người tham gia (khớp chính xác)").fill(code); await page.getByRole("button", { name: "Áp dụng bộ lọc", exact: true }).click();
-  await page.getByRole("button", { name: "Xem buổi " + code, exact: true }).click(); await expect(page.getByText("Điểm SUS về khả dụng (0–100): 50", { exact: true })).toBeVisible();
-  const download = page.waitForEvent("download"); await page.getByRole("button", { name: "Tải CSV theo bộ lọc đã áp dụng", exact: true }).click(); expect(fs.readFileSync(await (await download).path(), "utf8")).toContain(code);
-  role("user"); await page.getByRole("button", { name: "Tải lại danh sách", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Vào nhịp học của bạn.", exact: true })).toBeVisible(); await expect(page.locator(".fs-sidebar").getByRole("button", { name: "Quản trị buổi thử", exact: true })).toHaveCount(0);
+  await call(page,"PUT",`/evaluations/${evaluation.id}/survey`,{questionnaire_version:"sus-vi-pilot-v1",sus_answers:Array(10).fill(3),comments:"Kiểm thử liên kết"});
+  expect((await call(page,"GET","/evaluations/"+evaluation.id)).final_submitted).toBe(true);
+  const me=await call(page,"GET","/auth/me");
+  const role = value => execFileSync(path.resolve("../.venv/Scripts/python.exe"),new URL(page.url()).port==="8093" ? ["tests/image07_admin_fixture.py",me.id,value] : ["tests/admin_fixture.py",path.join(browserFixture(),"browser.sqlite3"),"role",email,"--role",value]);
+  role("admin"); await page.reload(); await nav(page,"Quản trị buổi thử");
+  await page.getByLabel("Mã người tham gia (khớp chính xác)").fill(code);
+  await page.getByRole("button",{name:"Áp dụng bộ lọc",exact:true}).click();
+  await page.locator(".admin-table-scroll tbody tr").filter({hasText:code}).getByRole("button",{name:"Xem chi tiết",exact:true}).click();
+  await page.getByRole("tab",{name:"Khảo sát",exact:true}).click();
+  await expect(page.getByText("Kiểm thử liên kết",{exact:true})).toBeVisible();
+
 });

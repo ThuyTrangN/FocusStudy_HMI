@@ -42,7 +42,7 @@ export default function EvaluationPanel({userId,target,onOpenSession,onReport,on
   }catch(e){if(!alive.current||c?.signal.aborted)return;
    if(phase==="starting"&&sid&&(!e.status||e.status>=500)){try{const s=await request("/sessions/"+sid,{signal:c?.signal});if(["running","paused","break"].includes(s.status)){setUncertain("");if(alive.current)onOpenSession(sid,{evaluationId:id});return;}}catch{}}
    if(e.details?.active_session_id)setBlocked(e.details.active_session_id);
-   if(e.code==="ACTIVE_SESSION_EXISTS")setDetailError("Bạn đang có phiên học chưa kết thúc. Có thể mở phiên đó hoặc hoàn tất trước khi tạo lượt mới.");else setDetailError(e.message);
+   if(e.code==="ACTIVE_SESSION_EXISTS")setDetailError("Một phiên khác đang học hoặc đang nghỉ. Tạm dừng phiên đó trước khi bắt đầu lượt này.");else setDetailError(e.message);
    if(!e.status||e.status>=500)setUncertain(condition);else setUncertain("");try{await refreshDetail();}catch{}
   }finally{lock.current=false;if(alive.current)setBusy(false);}
  }

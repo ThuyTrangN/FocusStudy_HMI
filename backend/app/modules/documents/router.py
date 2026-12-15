@@ -5,7 +5,7 @@ from ...core.database import get_db
 from ...core.dependencies import require_identity
 from ...core.errors import STUB_RESPONSES
 from ...core.contracts import Page, Model
-from .schemas import Document
+from .schemas import Document,NumberedDocumentPage
 from .dependencies import get_storage, get_detach, get_count_sessions
 from . import service
 from .response import OwnedPdfResponse
@@ -17,8 +17,8 @@ def upload(file: UploadFile, user=Depends(require_identity), db: Session=Depends
     return service.upload(db, user.id, file.file, file.filename, storage)
 
 @router.get("/documents")
-def list_documents(cursor: str | None=None, limit: int=Query(20, ge=1, le=100), query: str | None=None, user=Depends(require_identity), db: Session=Depends(get_db)) -> Page[Document]:
-    return service.list_documents(db, user.id, cursor, limit, query)
+def list_documents(cursor: str | None=None, limit: int=Query(20, ge=1, le=100), query: str | None=None, page: int | None=Query(None,ge=1), user=Depends(require_identity), db: Session=Depends(get_db)) -> NumberedDocumentPage | Page[Document]:
+    return service.list_documents(db, user.id, cursor, limit, query, page)
 
 @router.get("/documents/{did}")
 def metadata(did: UUID, user=Depends(require_identity), db: Session=Depends(get_db)) -> Document:
