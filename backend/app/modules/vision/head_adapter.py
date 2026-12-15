@@ -5,6 +5,8 @@ from typing import Protocol
 from .schemas import Head
 from .frame_context import FaceContext, HeadObservation
 
+MIN_EYE_OPENNESS_RATIO = 0.13
+
 class HeadAdapter(Protocol):
     """Receive a decoded frame. Adapter implementations verify native axes before conversion."""
     def predict(self, frame: object) -> Head: ...
@@ -138,7 +140,7 @@ class MediaPipeHeadAdapter:
                 ratios.append(aperture / width)
             # Closed/blinking eyes are treated as unavailable gaze input, never
             # as evidence that the learner looked away.
-            return max(ratios) >= 0.025
+            return max(ratios) >= MIN_EYE_OPENNESS_RATIO
         except (AttributeError, IndexError, TypeError, ValueError, OverflowError):
             return None
 
