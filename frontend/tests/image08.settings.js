@@ -20,8 +20,39 @@ test('password validation and real success retains current login, revokes other 
  await page.getByLabel('Mật khẩu hiện tại',{exact:true}).fill('wrong');await page.getByLabel('Mật khẩu mới',{exact:true}).fill('5678');await page.getByLabel('Nhập lại mật khẩu mới',{exact:true}).fill('different');await submit.click();await expect(page.getByText('Nhập lại mật khẩu mới cho khớp.')).toBeVisible();await page.getByLabel('Nhập lại mật khẩu mới',{exact:true}).fill('5678');await submit.click();await expect(page.getByText('Mật khẩu hiện tại không chính xác.').first()).toBeVisible();
  await page.getByLabel('Mật khẩu hiện tại',{exact:true}).fill('1234');await page.getByRole('button',{name:'Hiện mật khẩu mới',exact:true}).click();await expect(page.getByLabel('Mật khẩu mới',{exact:true})).toHaveAttribute('type','text');await submit.click();await expect(page.getByText('Đã đổi mật khẩu. Phiên hiện tại được giữ lại; các phiên đăng nhập khác đã được đăng xuất.')).toBeVisible();await expect(page.getByLabel('Mật khẩu mới',{exact:true})).toHaveValue('');expect((await raw(page,'GET','/auth/me')).status).toBe(200);expect((await raw(otherPage,'GET','/auth/me')).status).toBe(401);await other.close();
 });
-test('FAQ accentless search, no results, accordion and meaningful navigation',async({page})=>{
- await login(page);await nav(page,'Trợ giúp');await page.getByLabel('Tìm kiếm hướng dẫn hoặc câu hỏi').fill('mat khau');await expect(page.locator('.help-faq')).toContainText('Đổi mật khẩu');await page.getByLabel('Tìm kiếm hướng dẫn hoặc câu hỏi').fill('zzzz999');await expect(page.getByRole('heading',{name:'Không tìm thấy hướng dẫn'})).toBeVisible();await page.getByRole('button',{name:'Xóa tìm kiếm'}).last().click();await page.getByText('Có học được khi không bật camera không?',{exact:true}).click();await expect(page.locator('.help-faq details[open]')).toContainText('Có. Bạn vẫn sử dụng timer');await shot(page,'03-help-desktop');await page.setViewportSize({width:390,height:844});await shot(page,'04-help-mobile');expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await page.getByRole('button',{name:'Tài liệu PDF',exact:true}).click();await page.getByRole('button',{name:'Mở thư viện PDF',exact:true}).click();await expect(page.getByRole('heading',{name:'Thư viện PDF',exact:true})).toBeVisible();
+test('Help quick start, reminder guidance, A/B and SUS topics, and navigation', async ({page}) => {
+ await login(page);
+ await nav(page, 'Trợ giúp');
+ await expect(page.getByRole('heading', {name: 'Hướng dẫn sử dụng web'})).toBeVisible();
+ await expect(page.locator('.help-quick-start li')).toHaveCount(4);
+
+ const ab = page.getByRole('button', {name: 'Đánh giá A/B', exact: true});
+ await ab.focus();
+ await page.keyboard.press('Enter');
+ await expect(ab).toHaveAttribute('aria-expanded', 'true');
+ await expect(page.locator('#help-guide-ab')).toContainText('3 phút');
+ const sus = page.getByRole('button', {name: 'Khảo sát SUS', exact: true});
+ await sus.click();
+ await expect(ab).toHaveAttribute('aria-expanded', 'false');
+ await expect(page.locator('#help-guide-sus')).toContainText('10 nhận định');
+
+ await expect(page.locator('.help-page input[type="search"]')).toHaveCount(0);
+ await page.getByRole('button', {name: 'Camera và nhắc nhở', exact: true}).click();
+ const camera = page.locator('#help-guide-camera');
+ await expect(camera).toContainText('10 giây');
+ await expect(camera).toContainText('Bạn đang ghi chép hay muốn quay lại mục tiêu?');
+ await expect(camera).toContainText('30 giây');
+ await expect(sus).toHaveAttribute('aria-expanded', 'false');
+ await page.getByText('Camera bị chặn thì làm gì?', {exact: true}).click();
+ await expect(page.locator('.help-faq details[open]')).toContainText('Kiểm tra quyền camera');
+
+ await shot(page, '03-help-desktop');
+ await page.setViewportSize({width: 390, height: 844});
+ await shot(page, '04-help-mobile');
+ expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+ await page.getByRole('button', {name: 'Đọc và quản lý PDF', exact: true}).click();
+ await page.getByRole('button', {name: 'Mở Thư viện PDF', exact: true}).click();
+ await expect(page.getByRole('heading', {name: 'Thư viện PDF', exact: true})).toBeVisible();
 });
 test('model readiness is independent; read failures never become empty data',async({page})=>{
  await login(page);await page.route('**/models/status',r=>r.fulfill({json:{head:{ready:true},gaze:{ready:false,reason:'asset_missing:secret/path'}}}));await settings(page);const models=page.locator('.settings-model');await expect(models.nth(0)).toContainText('Sẵn sàng');await expect(models.nth(1)).toContainText('Chưa sẵn sàng');await expect(page.locator('.settings-models')).not.toContainText('secret/path');await page.route('**/models/status',r=>r.abort());await page.getByRole('button',{name:'Kiểm tra lại model'}).click();await expect(page.getByText('Chưa đọc được trạng thái model.')).toBeVisible();await expect(models.nth(0)).toContainText('Chưa kiểm tra được');
