@@ -66,11 +66,59 @@ def test_real_auth_time_csv_and_owner(setup):
     assert ['summary','active_ms','900000','ms'] in rows
     client.post('/api/v1/auth/register',json={'email':'other@example.org','name':'Other','password':'password123'})
     client.post('/api/v1/auth/login',json={'email':'other@example.org','password':'password123'})
-    for route in ('report','events','export.csv'):
+    for route in ('report','events','export.csv','export.xlsx'):
         assert client.get(url+'/'+route).status_code==404
     client.cookies.clear()
-    for route in ('report','events','export.csv'):
+    for route in ('report','events','export.csv','export.xlsx'):
         assert client.get(url+'/'+route).status_code==401
+
+
+def test_export_xlsx_structure_and_deduped_prompts(setup):
+    from openpyxl import load_workbook
+    from backend.app.modules.support.models import PromptRow, FeedbackRow, RatingRow
+    client, sid, _ = setup
+    pid = str(uuid4())
+    with Session(app.state.engine) as db:
+        db.add(PromptRow(
+            id=pid, session_id=str(sid), kind='nudge', reason='gaze_away',
+            message_key='gaze_away', choices_json=['taking_notes', 'return_to_study'],
+            status='answered', eligible_at=at(3).isoformat(), sent_at=at(3).isoformat(),
+            shown_at=at(3).isoformat(), closed_at=at(4).isoformat(),
+            expires_at=at(5).isoformat(), policy_version='2',
+        ))
+        db.flush()
+        db.add(FeedbackRow(
+            prompt_id=pid, event_id=str(uuid4()), choice='taking_notes',
+            effects_json={}, created_at=at(4).isoformat(),
+        ))
+        db.add(RatingRow(
+            prompt_id=pid, helpful=True,
+            created_at=at(4).isoformat(), updated_at=at(4).isoformat(),
+        ))
+        db.commit()
+    resp = client.get(f'/api/v1/sessions/{sid}/export.xlsx')
+    assert resp.status_code == 200, resp.text
+    assert 'spreadsheetml.sheet' in resp.headers['content-type']
+    assert f'focusstudy-{sid}.xlsx' in resp.headers['content-disposition']
+    assert 'no-store' in resp.headers['cache-control']
+    wb = load_workbook(io.BytesIO(resp.content))
+    assert wb.sheetnames == ['Tổng quan phiên', 'Nhắc học & Phản hồi']
+    overview_values = [cell.value for row in wb['Tổng quan phiên'].iter_rows() for cell in row if cell.value is not None]
+    assert "'=Học, tiếng Việt" in overview_values
+    assert '15 phút' in overview_values
+    assert '2 phút' in overview_values
+    prompts_sheet = wb['Nhắc học & Phản hồi']
+    data_rows = [
+        [cell.value for cell in row]
+        for row in prompts_sheet.iter_rows(min_row=4)
+        if any(cell.value is not None for cell in row)
+    ]
+    assert len(data_rows) == 1
+    assert data_rows[0][0] == 1
+    assert data_rows[0][2] == 'Hướng nhìn lệch khỏi vùng học'
+    assert data_rows[0][3] == 'Đã phản hồi'
+    assert data_rows[0][4] == 'Đang ghi chép'
+    assert data_rows[0][6] == 'Hữu ích'
 
 
 def test_timeline_cursor_filter(setup):
@@ -161,6 +209,7 @@ def test_live_ready_and_final_without_start(setup):
         r=service.report(sid,user_id=uid,db=db,now=at(20))
         assert r.summary['active_ms']==1080000 and not r.is_final
     assert client.get(f'/api/v1/sessions/{sid}/export.csv').status_code==409
+    assert client.get(f'/api/v1/sessions/{sid}/export.xlsx').status_code==409
     empty=SimpleNamespace(status='ready',started_at=None,ended_at=None)
     summary,*_=time_summary(empty,[],at(1));assert summary['elapsed_ms']==0
     empty.status='cancelled';empty.ended_at=at(1)
@@ -241,6 +290,6 @@ def test_invalid_producer_event_is_not_silently_filtered(setup,kind):
     class Fixture:
         def load(self,*args): return SourceData(events=[item,item] if kind=='duplicate' else [item])
     app.dependency_overrides[get_sources]=lambda:Fixture()
-    for endpoint in ('report','events','export.csv'):
+    for endpoint in ('report','events','export.csv','export.xlsx'):
         r=client.get(f'/api/v1/sessions/{sid}/{endpoint}')
         assert r.status_code==409 and r.json()['error']['code']=='REPORT_DATA_INVALID'

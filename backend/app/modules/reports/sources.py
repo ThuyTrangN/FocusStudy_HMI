@@ -99,9 +99,10 @@ class DatabaseSources:
             ))
             if sent and sent <= as_of:
                 visible_shown = shown if shown and shown <= as_of else None
+                prompt_time = visible_shown or sent
                 events.append(TimelineItem(
                     id=UUID(prompt.id), type="support_prompt_shown" if visible_shown else "support_prompt_sent",
-                    source="support", start=visible_shown or sent, end=None, quality={"reason": prompt.reason},
+                    source="support", start=prompt_time, end=prompt_time, quality={"reason": prompt.reason},
                     calibration_version=None, category="system"))
             if feedback and feedback_time and feedback_time <= as_of:
                 events.append(TimelineItem(

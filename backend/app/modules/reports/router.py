@@ -36,3 +36,19 @@ def export_csv(sid: UUID, user: UserModel = Depends(require_identity),
     return Response(content, media_type="text/csv; charset=utf-8", headers={
         "Content-Disposition": f'attachment; filename="focusstudy-{sid}.csv"',
         "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+
+@router.get("/sessions/{sid}/export.xlsx", response_class=Response,
+            responses={200: {"content": {"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {}}}})
+def export_xlsx(sid: UUID, user: UserModel = Depends(require_identity),
+                db: Session = Depends(get_db), sources=Depends(get_sources)):
+    content = service.export_xlsx(sid, user_id=user.id, db=db, sources=sources)
+    return Response(
+        content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="focusstudy-{sid}.xlsx"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Minus, Plus, Maximize, Minimize, ExternalLink } from "lucide-react";
 import { request } from "./api";
+import { fetchPdfBlob } from "./pdfFile";
 import PdfPages from "./PdfPages";
 
 export default function PdfViewer({ documentId, name, sessionId, pageCount, readOnly = false, active = true }) {
@@ -44,10 +45,10 @@ export default function PdfViewer({ documentId, name, sessionId, pageCount, read
   function scaleChanged(value) { if (scale.current !== value) { scale.current = value; setZoom(value); queueSave(visible.current); } }
   useEffect(() => {
     const c = new AbortController(); let objectUrl = ""; setUrl(""); setError("");
-    request(`/documents/${documentId}/file`, { signal: c.signal, responseType: "blob" }).then(blob => {
+    fetchPdfBlob(documentId, { signal: c.signal }).then(blob => {
       if (c.signal.aborted) return;
       objectUrl = URL.createObjectURL(blob); setTarget({ page: visible.current }); setUrl(objectUrl);
-    }).catch(e => { if (!c.signal.aborted) setError(e.message); });
+    }).catch(e => { if (!c.signal.aborted && e?.name !== "AbortError") setError(e?.message || "Không thể tải tệp PDF."); });
     return () => { c.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
   }, [documentId, retry]);
   useEffect(() => {

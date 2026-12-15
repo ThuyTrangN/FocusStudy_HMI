@@ -167,3 +167,11 @@ def export_csv(sid, *, user_id, db, sources=None):
     if not result.is_final:
         raise ConflictError("Chỉ tải CSV khi phiên đã kết thúc hoặc bị hủy.")
     return encode_csv(result, timeline)
+
+
+def export_xlsx(sid, *, user_id, db, sources=None):
+    from .excel_export import encode_xlsx
+    result, timeline = load(sid, user_id, db, sources)
+    if not result.is_final:
+        raise ConflictError("Chỉ tải báo cáo Excel khi phiên đã kết thúc hoặc bị hủy.")
+    return encode_xlsx(result, timeline)
