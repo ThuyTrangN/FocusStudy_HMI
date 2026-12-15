@@ -9,3 +9,11 @@
 .admin-technical-details dd{margin:4px 0;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .admin-technical-details code{overflow-wrap:anywhere;user-select:all;font-size:.8rem}
 .admin-technical-details dd button{font-size:.75rem;padding:4px 9px;min-height:30px}
+
+/* Align the list tools independently of the legacy form control margins. */
+.admin-v7 .admin-sort{display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap;margin:20px 0 14px}
+.admin-v7 .admin-sort label{margin:0;min-width:0;flex:0 1 240px}
+.admin-v7 .admin-sort label:nth-child(2){flex-basis:180px}
+.admin-v7 .admin-sort select{width:100%;height:42px;min-height:42px;margin:0}
+.admin-v7 .admin-sort>button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:42px;margin:0 0 0 auto;white-space:nowrap}
+@media(max-width:600px){.admin-v7 .admin-sort{gap:12px}.admin-v7 .admin-sort label,.admin-v7 .admin-sort label:nth-child(2){flex:1 1 calc(50% - 6px)}.admin-v7 .admin-sort>button{flex-basis:100%;margin-left:0}}
