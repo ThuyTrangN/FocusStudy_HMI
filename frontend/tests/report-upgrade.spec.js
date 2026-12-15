@@ -1,0 +1,18 @@
+import {test,expect} from '@playwright/test';
+import fs from 'node:fs';
+import {api,login,nav,command} from './document-helpers';
+const dir='../data/report-upgrade/screenshots';fs.mkdirSync(dir,{recursive:true});
+async function setup(page){await login(page);let s=await api(page,'POST','/sessions',{goal:'Báo cáo dễ hiểu',condition:'A',activity_mode:'reading',planned_duration_ms:1500000});s=await command(page,s,'start');s=await command(page,s,'finish');const actual=await api(page,'GET',`/sessions/${s.id}/report`);return{s,actual};}
+async function open(page){await nav(page,'Lịch sử');await page.locator('.history-table tbody tr').first().getByRole('button',{name:'Xem báo cáo',exact:true}).click();await expect(page.locator('.report-goal')).toBeVisible();}
+test('automatic refresh preserves reading state, retries, and stops on completion',async({page})=>{
+ await page.setViewportSize({width:1440,height:1000});const {s,actual}=await setup(page);let reads=0,fail=false,final=false;
+ await page.route(`**/sessions/${s.id}/report`,r=>{reads++;return fail?r.fulfill({status:503,json:{error:{message:'Tạm lỗi'}}}):r.fulfill({json:{...actual,is_final:final,status:final?'completed':'paused',summary:{...actual.summary,unaccounted_ms:2}}});});
+ await open(page);await page.locator('.report-goal summary').click();await expect(page.locator('.report-goal details')).toHaveAttribute('open','');await expect(page.locator('.timeline-intervals').locator('..')).not.toContainText('chưa được ghi nhận trạng thái');
+ const refresh=page.getByRole('button',{name:'Cập nhật báo cáo',exact:true});await refresh.focus();const count=reads;await expect.poll(()=>reads,{timeout:14000}).toBeGreaterThan(count);await expect(page.locator('.report-goal details')).toHaveAttribute('open','');await expect(refresh).toBeFocused();
+ fail=true;const next=reads;await expect.poll(()=>reads,{timeout:14000}).toBeGreaterThan(next);await expect(page.getByRole('alert')).toContainText('lần cập nhật trước');await expect(page.locator('.report-goal')).toBeVisible();
+ fail=false;final=true;await refresh.click();await expect(page.getByText('Bạn đã kết thúc phiên học.',{exact:true})).toBeVisible();const stopped=reads;await page.waitForTimeout(11000);expect(reads).toBe(stopped);
+ await page.screenshot({path:dir+'/01-default-desktop.png',fullPage:true});await page.setViewportSize({width:390,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await page.screenshot({path:dir+'/02-default-mobile.png',fullPage:true});
+});
+test('support history is collapsed, readable, and excludes research identifiers',async({page})=>{
+ const {s,actual}=await setup(page);await page.route(`**/sessions/${s.id}/report`,r=>r.fulfill({json:{...actual,support_history:{total_active_ms:120000,delays:[{id:'internal-id',reason:'taking_notes',started_at:actual.started_at,counted_until:actual.as_of,active_ms:120000}],decisions:[{id:'decision-id',at:actual.as_of,outcome:'blocked',reason:'cooldown',observation_ids:['private-id']}]}}}));await open(page);const summary=page.getByText('Xem thời gian hoãn và lịch sử lời nhắc',{exact:true});await expect(summary.locator('..')).not.toHaveAttribute('open','');await summary.focus();await page.keyboard.press('Enter');await expect(page.getByText('Hoãn nhắc nhìn xuống khi bạn đang ghi chép',{exact:true})).toBeVisible();await page.getByText('Những lúc lời nhắc chưa được gửi',{exact:true}).click();await expect(page.getByText(/Giãn cách lời nhắc để tránh làm phiền/)).toBeVisible();await expect(page.locator('.session-report-v5')).not.toContainText('private-id');await expect(page.locator('.session-report-v5')).not.toContainText('cooldown');await page.screenshot({path:dir+'/03-history-expanded.png',fullPage:true});
+});

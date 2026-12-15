@@ -14,7 +14,7 @@ from ...core.errors import ConflictError
 # Permissible lifecycle state transitions
 ALLOWED_TRANSITIONS: dict[str, dict[str, str]] = {
     "start": {"ready": "running"},
-    "pause": {"running": "paused"},
+    "pause": {"running": "paused", "break": "paused"},
     "break": {"running": "break", "paused": "break"},
     "resume": {"paused": "running", "break": "running"},
     "finish": {"running": "completed", "paused": "completed", "break": "completed"},

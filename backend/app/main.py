@@ -1,10 +1,12 @@
+import backend.app.modules.reports.audit  # register audit mapping
 """FocusStudy Backend Application Entrypoint.
 
 Configures FastAPI lifespan, database engine, error handlers, and includes
 all modular REST and WebSocket routers under /api/v1 prefix.
 """
 
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 from fastapi import APIRouter, FastAPI
 from .core.config import Settings
 from .core.contracts import Model
@@ -40,9 +42,14 @@ async def lifespan(app: FastAPI):
     # /models/status, instead of silently pretending frames were processed.
     from .modules.vision import service as vision_service
     vision_service.initialize(settings)
+    from .modules.sessions.auto_finish import watch
+    deadline_task = asyncio.create_task(watch(app.state.engine))
     try:
         yield
     finally:
+        deadline_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await deadline_task
         vision_service.close()
         app.state.engine.dispose()
 

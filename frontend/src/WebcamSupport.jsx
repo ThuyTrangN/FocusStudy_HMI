@@ -12,7 +12,9 @@ export default function WebcamSupport({ api, snapshot, onSnapshot, userId }) {
   const video = useRef(null), canvas = useRef(null), stream = useRef(null), socket = useRef(null), audio = useRef(null), frameTimer = useRef(null), frameInFlight = useRef(false), sentAt = useRef(0), frameId = useRef(0);
   const mounted = useRef(true), generation = useRef(0), openingLock = useRef(false), supportLock = useRef(false), seenPrompts = useRef(new Set()), latest = useRef(snapshot), soundRef = useRef(sound);
   latest.current = snapshot; soundRef.current = sound;
-  const calibration = useCalibration({ api, snapshot, available: camera && socketState === "connected", onCancelFailure: () => { stopCamera(); setError("Camera đã tắt vì chưa xác nhận hủy hiệu chỉnh trên máy chủ. Kiểm tra kết nối trước khi thử lại."); } });
+  const calibration = useCalibration({ api, snapshot, onTiming: async()=>{const value=await api("/sessions/"+snapshot.id);if(mounted.current && latest.current.id===value?.id)onSnapshot(value);}, available: camera && socketState === "connected", onCancelFailure: () => { stopCamera(); setError("Camera đã tắt vì chưa xác nhận hủy hiệu chỉnh trên máy chủ. Kiểm tra kết nối trước khi thử lại."); } });
+  const [wizardBusy, setWizardBusy] = useState(false);
+  const wizardLock = useRef(false);
   const sid = snapshot.id;
   const current = epoch => mounted.current && generation.current === epoch && latest.current.id === sid;
   function releaseMedia() {
@@ -60,9 +62,9 @@ export default function WebcamSupport({ api, snapshot, onSnapshot, userId }) {
           if (!current(epoch) || socket.current !== ws || s.status !== "running" || document.hidden || ws.readyState !== WebSocket.OPEN || !v?.videoWidth || !c) return;
           if (frameInFlight.current) { if (Date.now() - sentAt.current > 10000) { stopCamera(); setError("Xử lý camera quá lâu. Camera đã tắt; bạn có thể thử lại."); } return; }
           try {
-            c.width = 320; c.height = Math.max(180, Math.round(320 * v.videoHeight / v.videoWidth));
+            c.width = Math.min(640, v.videoWidth); c.height = Math.max(1, Math.round(c.width * v.videoHeight / v.videoWidth));
             c.getContext("2d", { alpha: false }).drawImage(v, 0, 0, c.width, c.height);
-            ws.send(JSON.stringify({ type: "frame", frame_id: frameId.current++, captured_at_ms: Date.now(), state_version: s.state_version, image_base64: c.toDataURL("image/jpeg", .72).split(",")[1] }));
+            ws.send(JSON.stringify({ type: "frame", frame_id: frameId.current++, captured_at_ms: Date.now(), state_version: s.state_version, image_base64: c.toDataURL("image/jpeg", .85).split(",")[1] }));
             frameInFlight.current = true; sentAt.current = Date.now();
           } catch { stopCamera(); setError("Chưa gửi được khung hình. Kiểm tra kết nối rồi thử lại."); }
         }, 1000);
@@ -81,6 +83,46 @@ export default function WebcamSupport({ api, snapshot, onSnapshot, userId }) {
       ws.onerror = disconnected; ws.onclose = disconnected;
     } catch (e) { if (current(epoch)) { releaseMedia(); setCamera(false); setSocketState("off"); setError(cameraError(e)); } }
     finally { if (current(epoch)) { openingLock.current = false; setOpening(false); } }
+  }
+  async function openWizard() {
+    if (wizardLock.current) return;
+    wizardLock.current = true; setWizardBusy(true); setError("");
+    const owner = generation.current, s = latest.current;
+    try {
+      const value = await api(`/sessions/${s.id}/calibration-workspace`, "POST", {
+        event_id: newEvent(), expected_state_version: s.state_version,
+        client_at: new Date().toISOString(), branch: "head", profile: "center"
+      });
+      if (!current(owner)) return;
+      onSnapshot(value);
+      if (value.status !== "running") return;
+      calibration.reload(); setWizard(true);
+    } catch {
+      try {
+        const value = await api("/sessions/" + s.id);
+        if (current(owner)) {
+          onSnapshot(value);
+          if (value.status === "running" && value.calibration_active) { calibration.reload(); setWizard(true); }
+          else setError("Chưa xác nhận dừng giờ học. Thử mở hiệu chỉnh lại; chưa bắt đầu thu mẫu.");
+        }
+      } catch { if (current(owner)) setError("Chưa xác nhận trạng thái giờ học. Kiểm tra kết nối rồi thử lại."); }
+    }
+    finally { wizardLock.current = false; if (mounted.current) setWizardBusy(false); }
+  }
+  async function closeWizard() {
+    if (wizardLock.current) return;
+    wizardLock.current = true; setWizardBusy(true);
+    try {
+      const s = await api("/sessions/" + sid);
+      if (s.status === "running") {
+        const value = await api(`/sessions/${sid}/pause`, "POST", {
+          event_id: newEvent(), expected_state_version: s.state_version, client_at: new Date().toISOString()
+        });
+        if (mounted.current && latest.current.id === sid) onSnapshot(value);
+      } else if (mounted.current && latest.current.id === sid) onSnapshot(s);
+      stopCamera();
+    } catch { if (mounted.current) setError("Giờ học vẫn được giữ. Chưa xác nhận đóng hiệu chỉnh; thử lại khi có kết nối."); }
+    finally { wizardLock.current = false; if (mounted.current) setWizardBusy(false); }
   }
   async function toggleSupport(attempt = null) {
     if (supportLock.current) return;
@@ -108,14 +150,14 @@ export default function WebcamSupport({ api, snapshot, onSnapshot, userId }) {
     <div className="webcam-view camera-on" hidden={!camera || collapsed}><video ref={video} muted playsInline aria-label="Hình xem trước webcam"/><span className="camera-preview-caption">Bạn</span></div>
     {!camera && <div className="camera-off-card"><VideoOff size={30}/><strong>{opening ? "Đang chờ quyền camera" : "Bạn đang học không dùng camera"}</strong><p>Timer và tài liệu vẫn hoạt động bình thường.</p></div>}
     {camera && <p className="camera-connection" role="status"><span data-connected={connected}/>{connected ? "Đã kết nối xử lý" : "Đang kết nối máy chủ"} · {faceStatus}</p>}
-    <div className="camera-primary-actions">{!camera && !opening ? <button type="button" className="primary" disabled={supportBusy || snapshot.status !== "running"} onClick={() => setPermission(true)}><Camera size={17}/>Bật camera</button> : <button type="button" onClick={stopCamera}><VideoOff size={17}/>{opening ? "Hủy mở camera" : "Tắt camera"}</button>}{camera && <button type="button" disabled={!connected || snapshot.status !== "running"} onClick={() => { calibration.reload(); setWizard(true); }}><SlidersHorizontal size={17}/>Hiệu chỉnh camera</button>}</div>
+    <div className="camera-primary-actions">{!camera && !opening ? <button type="button" className="primary" disabled={supportBusy || snapshot.status !== "running"} onClick={() => setPermission(true)}><Camera size={17}/>Bật camera</button> : <button type="button" onClick={stopCamera}><VideoOff size={17}/>{opening ? "Hủy mở camera" : "Tắt camera"}</button>}{camera && <button type="button" disabled={wizardBusy || !connected || snapshot.status !== "running"} onClick={openWizard}><SlidersHorizontal size={17}/>Hiệu chỉnh camera</button>}</div>
     <p className="camera-private-note">Camera tùy chọn · Khung hình xử lý tại máy chủ · Không lưu ảnh/video trong luồng hiện tại.</p>
     <details className="camera-signal-details"><summary><SlidersHorizontal size={17}/><span>Tín hiệu & hiệu chỉnh<small>Trạng thái đầu và hướng nhìn độc lập</small></span></summary><SignalCards models={models} modelError={modelError} results={calibration.results} calibration={calibration.branch} signal={signal} camera={camera} connected={connected} compact/>{modelError && <p role="alert">Chưa kiểm tra được model. <button type="button" onClick={() => setModelRevision(v => v + 1)}>Kiểm tra lại model</button></p>}{calibration.readError && <p role="alert">{calibration.readError} <button type="button" onClick={calibration.reload}>Thử đọc lại kết quả</button></p>}</details>
     <div className="camera-preferences"><button type="button" disabled={supportBusy || ["completed", "cancelled"].includes(snapshot.status)} onClick={() => toggleSupport()}>{snapshot.support.enabled ? <BellOff size={16}/> : <Bell size={16}/>} {snapshot.support.enabled ? "Tắt thông báo" : "Bật thông báo"}</button><button type="button" onClick={() => { setSound(v => !v); if (!audio.current && globalThis.AudioContext) audio.current = new AudioContext(); audio.current?.resume().catch(() => {}); }} aria-pressed={sound}>{sound ? <VolumeX size={16}/> : <Volume2 size={16}/>} {sound ? "Tắt tiếng ting" : "Bật tiếng ting"}</button></div>
     {snapshot.status !== "running" && <p className="muted">Bắt đầu hoặc tiếp tục phiên học để bật camera và hiệu chỉnh.</p>}{error && <p className="camera-error" role="alert">{error}</p>}{supportAttempt && <button type="button" disabled={supportBusy || ["completed", "cancelled"].includes(snapshot.status)} onClick={() => toggleSupport(supportAttempt)}>Thử đồng bộ lại</button>}{error && !camera && <button type="button" className="text-button" onClick={() => { stopCamera(); setError(""); }}>Tiếp tục không camera</button>}
     <canvas ref={canvas} hidden/>
     {permission && <CameraPermission opening={opening} onAllow={startCamera} onClose={stopCamera}/>}
-    {wizard && camera && <CalibrationWizard calibration={calibration} media={stream.current} camera={camera} connected={connected} models={models} modelError={modelError} reloadModels={() => setModelRevision(v => v + 1)} signal={signal} running={snapshot.status === "running"} onClose={() => { calibration.cancel(); setWizard(false); }} onWithoutCamera={stopCamera}/>}
+    {wizard && camera && <CalibrationWizard calibration={calibration} media={stream.current} camera={camera} connected={connected} models={models} modelError={modelError} reloadModels={() => setModelRevision(v => v + 1)} signal={signal} running={snapshot.status === "running"} onClose={closeWizard} onWithoutCamera={closeWizard}/>}
     <SupportPrompts key={sid} prompt={prompt} api={api} snapshot={snapshot} onSnapshot={onSnapshot} stopCamera={stopCamera}/>
   </section>;
 }

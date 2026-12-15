@@ -28,6 +28,35 @@ def _running(row: StudySessionModel) -> int:
     return row.state_version
 
 
+@router.post("/sessions/{sid}/calibration-workspace")
+def workspace(sid: UUID, body: Begin, user: UserModel = Depends(require_identity),
+              db: Session = Depends(get_db)):
+    from ..sessions.repository import Repository
+    from ..sessions import service as sessions_service
+    repo = Repository(db)
+    repo.begin_write()
+    row = _owned(sid, user, db)
+    version = _running(row)
+    if version != body.expected_state_version:
+        raise ConflictError("Phiên đã thay đổi. Hãy cập nhật trước khi hiệu chỉnh.", code="STATE_VERSION_MISMATCH")
+    from ..sessions.auto_finish import finish_due
+    if finish_due(db, row):
+        db.commit()
+        return sessions_service.snapshot(sid, user, db)
+    if not row.calibration_hold:
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc)
+        current = repo.get_open_interval(str(sid))
+        if current and current.kind == 'active':
+            repo.close_open_interval(str(sid), now)
+            repo.create_interval(str(sid), 'paused', now)
+        row.calibration_hold = 1
+        db.commit()
+    else:
+        db.commit()
+    return sessions_service.snapshot(sid, user, db)
+
+
 @router.post("/sessions/{sid}/calibrations", status_code=201)
 def begin(sid: UUID, body: Begin, user: UserModel = Depends(require_identity),
           db: Session = Depends(get_db)) -> Run:
@@ -35,7 +64,7 @@ def begin(sid: UUID, body: Begin, user: UserModel = Depends(require_identity),
     if body.expected_state_version != version:
         raise ConflictError("Trạng thái phiên đã thay đổi. Hãy tải lại trước khi hiệu chỉnh.",
                             code="STATE_VERSION_MISMATCH")
-    return service.begin(sid, body)
+    return service.begin(sid, body, db)
 
 
 @router.get("/sessions/{sid}/calibrations/current", status_code=200)

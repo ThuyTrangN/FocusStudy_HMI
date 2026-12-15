@@ -1,5 +1,5 @@
 export function studyRemaining(snapshot, received, now) {
-  const delta = snapshot.status === "running" ? Math.max(0, now - received) : 0;
+  const delta = snapshot.status === "running" && !snapshot.calibration_active ? Math.max(0, now - received) : 0;
   return Math.max(0, snapshot.planned_duration_ms - snapshot.active_ms - delta);
 }
 export function breakRemaining(snapshot, received, now) {

@@ -36,10 +36,11 @@ def load(sid, user_id, db, sources=None, now=None, expected_state_version=None):
             ranges.extend(observed)
             ms = duration(observed)
             quality[branch] = {"observed_ms": ms, "unknown_ms": summary["active_ms"]-ms,
-                "valid_ratio": ratio(getattr(cov, branch+"_valid"), getattr(cov, branch+"_total"))}
+                "valid_ratio": ratio(getattr(cov, branch+"_valid"), getattr(cov, branch+"_total")),
+                "valid_samples": getattr(cov, branch+"_valid"), "total_samples": getattr(cov, branch+"_total")}
         summary["observed_ms"] = duration(ranges)
         summary["unknown_ms"] = summary["active_ms"] - summary["observed_ms"]
-    if data.calibration_ranges is not None:
+    if data.calibration_ranges is not None and summary["calibration_ms"] is None:
         # Includes pre-start calibration; separate metric, never added to elapsed.
         ranges = []
         for a, b in data.calibration_ranges:
@@ -101,7 +102,13 @@ def load(sid, user_id, db, sources=None, now=None, expected_state_version=None):
         response_rate = ratio(prompt_stats["answered"], prompt_stats["shown"])
     from ..sessions import camera_history
     camera = camera_history.report(db, session, cutoff)
-    result = Report(camera=camera, session_id=sid, goal=session.goal, status=session.status,
+    from .observation import observation_details
+    observed_ranges = intersect(bounded([*data.coverage.head,*data.coverage.gaze],start,cutoff),active) if data.coverage else []
+    observation = observation_details(db,session,cutoff,active,observed_ranges) if data.coverage else None
+    from .history import support_history
+    history=support_history(db,session,cutoff,active)
+    from .provenance import metadata,history as version_history
+    result = Report(metadata=metadata(db,session),provenance=version_history(db,session,cutoff),support_history=history,observation_details=observation,end_reason=session.end_reason, camera=camera, session_id=sid, goal=session.goal, status=session.status,
         created_at=utc(session.created_at),
         started_at=utc(session.started_at) if session.started_at else None,
         ended_at=utc(session.ended_at) if session.ended_at else None,

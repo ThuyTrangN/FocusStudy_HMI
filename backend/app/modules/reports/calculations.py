@@ -57,15 +57,16 @@ def time_summary(session, intervals, now):
         a = utc(item.started_at)
         b = utc(item.ended_at) if item.ended_at else end
         if (start is None or a < start or b < a or b > end or a > end
-                or item.kind not in ("active", "paused", "break")
+                or item.kind not in ("active", "paused", "break", "calibration")
                 or (previous is not None and a < previous)):
             invalid()
         normalized.append(SimpleNamespace(kind=item.kind, started_at=a, ended_at=b))
         previous = b
     active, paused, rest = compute_durations(normalized, end)
     elapsed = millis(start, end) if start else 0
+    calibration=sum(millis(i.started_at,i.ended_at) for i in normalized if i.kind=="calibration")
     summary = dict(elapsed_ms=elapsed, active_ms=active, paused_ms=paused, break_ms=rest,
-                   unaccounted_ms=elapsed-active-paused-rest, calibration_ms=None,
+                   unaccounted_ms=elapsed-active-paused-rest-calibration, calibration_ms=calibration if any(i.kind=="calibration" for i in normalized) else None,
                    observed_ms=None, unknown_ms=None)
     return summary, normalized, end, start
 

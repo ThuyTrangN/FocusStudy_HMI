@@ -285,8 +285,10 @@ class StreamCoordinator:
                     self.session_id, reason=reason, message_key=message_keys[reason],
                     choices=["return_to_study", "taking_notes", "studying_elsewhere", "snooze", "take_break"],
                     kind="camera_status" if reason == "no_face" else "nudge",
+                    observation_ids=[self._event_id] if getattr(self,"_event_id",None) else [],
                 )
                 if prompt is None:
+                    db.commit()
                     return False
                 db.commit()
                 self._outgoing.append({

@@ -97,7 +97,7 @@ def record_signal(session_id: UUID, signal: VisionSignal) -> None:
     at = datetime.fromtimestamp(signal.captured_at_ms / 1000, timezone.utc)
     head = _reason(signal.head, False)  # Linh's valid head measurement contract
     gaze = _reason(signal.gaze, True)
-    if signal.face_count != 1:
+    if signal.face_count != 1 and (signal.face_count > 1 or "no_face" in signal.head.reasons):
         head = gaze = "no_face" if not signal.face_count else "multiple_faces"
     elif head is not None:
         gaze = "outside_verified_posture"
@@ -106,6 +106,8 @@ def record_signal(session_id: UUID, signal: VisionSignal) -> None:
     with _lock:
         epoch = _epochs.get(session_id)
     context = [str(signal.stream_id), signal.state_version, epoch]
+    versions=service.applied_versions(session_id)
+    versions={branch:versions[branch] if getattr(signal,branch).calibrated else None for branch in ("head","gaze")}
     path = Settings.load().db.resolve()
     if path.is_file():
         with Session(_runtime_engine(path)) as db:
@@ -113,6 +115,10 @@ def record_signal(session_id: UUID, signal: VisionSignal) -> None:
             if study is not None:
                 Repository(db).lock_for_write()
                 db.refresh(study)
+                from ..sessions.auto_finish import finish_due
+                if finish_due(db,study,at):
+                    db.commit()
+                    return
                 if study.status != "running" or study.state_version != signal.state_version:
                     return
                 interval = db.scalar(select(SessionIntervalModel.id).where(
@@ -126,6 +132,8 @@ def record_signal(session_id: UUID, signal: VisionSignal) -> None:
                 row = _append(last, signal, at, [*context, interval], head, gaze)
                 if row is not None:
                     db.add(row)
+                    from ..reports.provenance import capture_runtime
+                    capture_runtime(db,study,at,versions)
                     db.commit()
                 return
     with _lock:

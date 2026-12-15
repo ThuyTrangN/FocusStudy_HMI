@@ -9,6 +9,7 @@ from uuid import uuid4
 import pytest
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from pypdf import PdfWriter
 
 from backend.tests.evaluation.test_versioned_surveys import ctx, V2
@@ -46,10 +47,11 @@ def data_snapshot(path):
                "evaluation_surveys","session_survey_revisions","evaluation_survey_revisions"]
         # The tracking marker is deliberately lost when downgrading to a schema
         # before camera history; upgrade must retain unknown for those rows.
+        # Likewise, pre-end_reason schemas cannot reconstruct how a session ended.
         result = {}
         for name in names:
             columns = ','.join(row[1] for row in db.execute(f'PRAGMA table_info({name})')
-                               if row[1] != 'camera_history_started_at')
+                               if row[1] not in ('camera_history_started_at', 'end_reason'))
             result[name] = db.execute(f'SELECT {columns} FROM {name} ORDER BY 1').fetchall()
         return result
 
@@ -76,7 +78,8 @@ def test_legacy_upgrade_keeps_pdf_surveys_and_history(ctx,predecessor):
     assert data_snapshot(ctx["path"])==before
     with sqlite3.connect(ctx["path"]) as db:
         assert not db.execute("PRAGMA foreign_key_check").fetchall()
-        assert db.execute("SELECT version_num FROM alembic_version").fetchone()[0]=="20261213_01"
+        assert not db.execute("SELECT 1 FROM study_sessions WHERE end_reason IS NOT NULL").fetchall()
+        assert db.execute("SELECT version_num FROM alembic_version").fetchone()[0] == ScriptDirectory.from_config(config).get_current_head()
 
 
 def test_three_features_integrated_and_csv_matches_fixture(ctx):

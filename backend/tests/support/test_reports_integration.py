@@ -137,7 +137,7 @@ def test_normal_then_ab_reports_and_admin(client):
     assert [s["id"] for s in detail["sessions"]] == [p.split("/")[-1] for p in paths]
 
 
-def test_parallel_break_retry_and_rating_snapshot(client):
+def test_parallel_break_retry_and_rating_snapshot(client, monkeypatch):
     c = client
     url = start(c)
     path = issue(url)
@@ -149,6 +149,7 @@ def test_parallel_break_retry_and_rating_snapshot(client):
     assert all(r["snapshot"]["state_version"] == 2 and r["snapshot"]["status"] == "break" for r in responses)
     assert c.put(path + "/rating", json={"helpful": False}).status_code == 200
     cutoff = now()
+    monkeypatch.setattr("backend.app.modules.support.service.utcnow",lambda:cutoff+timedelta(microseconds=1))
     assert c.put(path + "/rating", json={"helpful": True}).status_code == 200
     sid = UUID(url.split("/")[-1])
     with Session(app.state.engine) as db:
@@ -175,6 +176,15 @@ def test_websocket_screen_calibration_to_report(client, monkeypatch):
         db.commit()
     monkeypatch.setattr(coordinator, "time", clock)
     monkeypatch.setattr(calibration, "time", clock)
+    # Timer intervals and synthetic camera frames must share the same clock.
+    # Otherwise finish writes a real-time active interval after all test frames.
+    from backend.app.modules.calibration import timing
+    class CalibrationClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.fromtimestamp(clock.time(), timezone.utc).astimezone(tz)
+    monkeypatch.setattr(timing, "datetime", CalibrationClock)
+    monkeypatch.setattr(calibration, "_now", lambda: CalibrationClock.now(timezone.utc))
     monkeypatch.setattr(coordinator.StreamCoordinator, "_decode_rgb", staticmethod(lambda _: None))
     angles = [0, 0, 0]
 
@@ -196,6 +206,9 @@ def test_websocket_screen_calibration_to_report(client, monkeypatch):
             assert msg["type"] == "signal", msg
             return msg["payload"]
 
+        # Keep the initial active interval nonzero. Equal timestamps make the
+        # database's UUID tie-breaker reorder it with the calibration interval.
+        clock.ms += 10
         run = c.post(url + "/calibrations", json=dict(cmd(1), branch="gaze", profile="screen")).json()
         base = url + "/calibrations/" + run["id"]
         for label, values in zip(run["steps"], [(0, 0), (-12, 0), (12, 0), (0, 12), (0, -12), (6, 6)], strict=True):
@@ -207,7 +220,9 @@ def test_websocket_screen_calibration_to_report(client, monkeypatch):
         angles[:] = [0, 0, 0]
         assert frame()["gaze"]["calibrated"]
         frame()
-        observed = c.get(url + "/report").json()
+        response = c.get(url + "/report")
+        assert response.status_code == 200, response.text
+        observed = response.json()
         assert observed["quality"]["gaze"]["observed_ms"] == 1000
         assert observed["event_totals"] == [] and observed["prompt_stats"]["shown"] == 0
         angles[2] = 16

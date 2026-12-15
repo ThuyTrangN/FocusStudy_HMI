@@ -23,7 +23,7 @@ export function csvFilename(header, sid) {
 export function timelineSegments(report, events) {
   const start=Date.parse(report.started_at), end=Date.parse(report.as_of), span=end-start;
   if(!Number.isFinite(span) || span<=0) return [];
-  return events.filter(e=>["session_active","session_paused","session_break"].includes(e.type)&&e.source==="sessions").map(e=>{
+  return events.filter(e=>["session_active","session_paused","session_break","session_calibration"].includes(e.type)&&e.source==="sessions").map(e=>{
     const a=Math.max(start,Date.parse(e.start)), b=Math.min(end,Date.parse(e.end || report.as_of));
     return {...e, duration:b-a,left:(a-start)/span*100,width:(b-a)/span*100};
   }).filter(e=>Number.isFinite(e.duration)&&e.duration>=0);
