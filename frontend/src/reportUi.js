@@ -11,7 +11,7 @@ export const cameraUsed = camera => camera?.used === true ? "Đã sử dụng ca
 export const endReasons = { off:"Người dùng tắt camera", user_or_session:"Camera đã tắt", disconnected:"Mất kết nối", disconnect:"Mất kết nối", connection_timeout:"Hết thời gian chờ kết nối", stream_replaced:"Thay kết nối camera", pause:"Tạm dừng phiên", break:"Bắt đầu nghỉ", finish:"Kết thúc phiên", cancel:"Hủy phiên" };
 export function historyParams(filter) {
   const p=new URLSearchParams({page:String(filter.page),limit:String(filter.limit),tz:HISTORY_ZONE,date_field:"created_at",sort_by:"created_at",sort_order:"desc"});
-  if(filter.q) p.set("q",filter.q); if(filter.status) p.append("status",filter.status); if(filter.from) p.set("date_from",filter.from); if(filter.to) p.set("date_to",filter.to); if(filter.asOf) p.set("as_of",filter.asOf); return p;
+  if(filter.q) p.set("q",filter.q); (filter.status ? [filter.status] : ["completed","cancelled"]).forEach(status=>p.append("status",status)); if(filter.from) p.set("date_from",filter.from); if(filter.to) p.set("date_to",filter.to); if(filter.asOf) p.set("as_of",filter.asOf); return p;
 }
 export function csvFilename(header, sid) {
   let name=header?.match(/filename\*=UTF-8''([^;]+)/i)?.[1];

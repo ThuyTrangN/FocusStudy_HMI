@@ -85,7 +85,7 @@ export default function SessionSetup({ userId, onOpen, onSessions }) {
       const confirmed = await api("/sessions/" + work.sid);
       if (confirmed.status !== "running") throw new Error("Chưa xác nhận phiên đang học. Mở phiên để kiểm tra.");
       persist(null); if (alive.current && !c.signal.aborted) onOpen(work.sid);
-    } catch (e) { if (alive.current && !c.signal.aborted) { setMessage((e.code === "ACTIVE_SESSION_EXISTS" ? "Bạn đang có một phiên học chưa kết thúc. Hãy tiếp tục hoặc kết thúc phiên đó trước khi tạo phiên mới." : e.message) + (work.sid ? " Giữ nguyên phiên vừa tạo; thử lại sẽ đối chiếu tài liệu và chỉ tiếp tục bước còn thiếu." : "")); setStage(""); } }
+    } catch (e) { if (alive.current && !c.signal.aborted) { setMessage((e.code === "ACTIVE_SESSION_EXISTS" ? "Một phiên khác đang học hoặc đang nghỉ. Tạm dừng phiên đó trước khi bắt đầu phiên mới." : e.message) + (work.sid ? " Giữ nguyên phiên vừa tạo; thử lại sẽ đối chiếu tài liệu và chỉ tiếp tục bước còn thiếu." : "")); setStage(""); } }
     finally { lock.current = false; if (alive.current && !c.signal.aborted) setBusy(false); }
   }
   async function useExisting() {

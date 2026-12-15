@@ -1,0 +1,31 @@
+import {test,expect} from '@playwright/test';
+import {login,nav,api,command,openSession} from './document-helpers';
+
+test('open sessions and terminal history are separate and finish moves session to history',async({page})=>{
+ await login(page);
+ const create=goal=>api(page,'POST','/sessions',{goal,planned_duration_ms:1500000,activity_mode:'reading',condition:'A'});
+ let done=await create('Phiên đã hoàn tất');done=await command(page,done,'start');done=await command(page,done,'finish');
+ let cancelled=await create('Phiên đã hủy');await command(page,cancelled,'cancel');
+ const ready=await create('Phiên cần tiếp tục');
+ await nav(page,'Phiên học');await expect(page.locator('.sessions-cards > li')).toHaveCount(1);
+ await expect(page.locator('.sessions-cards')).toContainText('Phiên cần tiếp tục');
+ await page.screenshot({path:test.info().outputPath('sessions-desktop.png'),fullPage:true});
+ await expect(page.getByRole('button',{name:'Đã kết thúc',exact:true})).toHaveCount(0);
+ await page.getByRole('button',{name:'Xem lịch sử học tập',exact:true}).click();
+ await expect(page.locator('.history-table tbody tr')).toHaveCount(2);
+ await expect(page.locator('.history-table')).not.toContainText('Phiên cần tiếp tục');
+ await expect(page.locator('.history-summary')).toContainText('2 phiên');
+ await page.screenshot({path:test.info().outputPath('history-desktop.png'),fullPage:true});
+ await page.getByLabel('Trạng thái',{exact:true}).selectOption('completed');
+ await page.getByRole('button',{name:'Áp dụng bộ lọc',exact:true}).click();
+ await expect(page.locator('.history-table tbody tr')).toHaveCount(1);
+ await expect(page.locator('.history-summary')).toContainText('1 phiên');
+ await openSession(page);await page.locator('.workspace-sidebar').getByRole('button',{name:'Bắt đầu học',exact:true}).click();
+ await page.getByRole('button',{name:'Kết thúc',exact:true}).click();
+ await page.getByRole('dialog').getByRole('button',{name:'Kết thúc và xem báo cáo',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Báo cáo phiên học',exact:true})).toBeVisible();
+ await nav(page,'Phiên học');await expect(page.locator('.sessions-cards > li')).toHaveCount(0);
+ await page.getByRole('button',{name:'Xem lịch sử học tập',exact:true}).click();
+ await expect(page.locator('.history-table tbody tr')).toHaveCount(3);
+ await page.setViewportSize({width:390,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});

@@ -151,7 +151,7 @@ function App() {
     <p role="status" className="app-notice">{message}</p>{auth === "authenticated" && <ConnectionNotice/>}
     {auth === "checking" ? <div className="auth-loading" role="status">Đang khôi phục đăng nhập…</div> : auth === "error" ? <div className="auth-loading"><button onClick={loadIdentity}>Thử lại kết nối</button></div> : auth === "anonymous" ? <AuthMenu onLogin={loadIdentity}/> : <React.Fragment key={user.id}>
       {tab === "dashboard" && <DashboardPanel onOpen={openSession} onReport={openReport} onSessions={() => setTab("sessions")} onDocuments={() => setTab("documents")}/>}
-      {tab === "sessions" && <SessionsPanel onOpen={openSession} onReport={openReport} onCreate={() => { setSid(""); setTab("study"); }}/>}
+      {tab === "sessions" && <SessionsPanel onHistory={() => navigate("reports")} onOpen={openSession} onReport={openReport} onCreate={() => { setSid(""); setTab("study"); }}/>}
       {tab === "study" && <StudyPanel key={sid || "list"} userId={user.id} cameraRequested={cameraSession === sid && Boolean(sid)} onSessions={() => navigate("sessions")} registerLeave={registerLeave} sessionId={sid} onOpen={openSession} onChanged={() => setRevision(n => n + 1)} onReport={openReport} onEvaluation={t => { leaveStudy(()=>{setTarget(t);setTab("evaluation");}); }}/>}
       {tab === "documents" && <DocumentsPanel/>}
       {tab === "settings" && <SettingsPanel user={user} onUser={updateUser} onLogout={logout} logoutBusy={busy}/>}
