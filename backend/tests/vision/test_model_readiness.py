@@ -45,3 +45,38 @@ def test_head_inference_survives_missing_or_failed_gaze_checkpoint(tmp_path, mon
     finally:
         service.close()
     assert closed == [True]
+
+
+def _eye_landmarks(ratio: float):
+    points = [SimpleNamespace(x=0.0, y=0.0) for _ in range(400)]
+    for left, right, upper, lower in ((33, 133, 159, 145), (362, 263, 386, 374)):
+        points[left] = SimpleNamespace(x=0.0, y=0.5)
+        points[right] = SimpleNamespace(x=1.0, y=0.5)
+        points[upper] = SimpleNamespace(x=0.5, y=0.0)
+        points[lower] = SimpleNamespace(x=0.5, y=ratio)
+    return points
+
+
+def test_eyes_visible_accepts_open_eyes():
+    assert head_adapter.MediaPipeHeadAdapter._eyes_visible(_eye_landmarks(0.20)) is True
+    assert head_adapter.MediaPipeHeadAdapter._eyes_visible(
+        _eye_landmarks(head_adapter.MIN_EYE_OPENNESS_RATIO)
+    ) is True
+
+
+def test_eyes_visible_rejects_closed_eyes_and_marks_gaze_unavailable(tmp_path):
+    assert head_adapter.MediaPipeHeadAdapter._eyes_visible(_eye_landmarks(0.08)) is False
+    checkpoint = tmp_path / "L2CSNet_gaze360.pkl"
+    checkpoint.touch()
+    adapter = gaze_adapter.L2CSGazeAdapter(
+        predictor=SimpleNamespace(predict=lambda _: (_ for _ in ()).throw(AssertionError("should not run"))),
+        checkpoint=checkpoint,
+    )
+    obs = SimpleNamespace(
+        face_count=1,
+        face_context=SimpleNamespace(bbox_xyxy=(0, 0, 4, 4)),
+        eyes_visible=head_adapter.MediaPipeHeadAdapter._eyes_visible(_eye_landmarks(0.08)),
+    )
+    branch = adapter.predict(np.zeros((4, 4, 3), dtype=np.uint8), obs)
+    assert not branch.valid
+    assert branch.reasons == ["eyes_unavailable"]
