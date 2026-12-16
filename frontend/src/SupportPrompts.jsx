@@ -12,7 +12,7 @@ const choices = {
   return_to_study: ["Quay lại mục tiêu", Target], taking_notes: ["Đang ghi chép", PencilLine],
   studying_elsewhere: ["Đang học ngoài web", BookOpen], snooze: ["Nhắc sau", Clock3], take_break: ["Nghỉ một chút", Coffee],
 };
-function PromptCard({ prompt, api, snapshot, onSnapshot, stopCamera, onDismiss }) {
+function PromptCard({ prompt, api, snapshot, onSnapshot, stopCamera, onDismiss, floating }) {
   const [shown, setShown] = useState(false), [saved, setSaved] = useState(null), [rating, setRating] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState(""), [ratingError, setRatingError] = useState(""), [ratingBusy, setRatingBusy] = useState(false), [expired, setExpired] = useState(Date.parse(prompt.expires_at) <= Date.now());
   const alive = useRef(true), latest = useRef(snapshot), lock = useRef(false), rateLock = useRef(false), pending = useRef(null), shownBody = useRef({ event_id: newEvent(), client_at: new Date().toISOString() }), rateAttempt = useRef(null);
   latest.current = snapshot; const sid = snapshot.id;
@@ -48,7 +48,7 @@ function PromptCard({ prompt, api, snapshot, onSnapshot, stopCamera, onDismiss }
   const terminal = ["completed", "cancelled"].includes(snapshot.status);
   const reason = reportReason({reason: prompt.reason || (prompt.message_key === "camera_no_face" ? "no_face" : prompt.message_key)});
   const reasonId = `prompt-reason-${prompt.id}`;
-  return <aside className="support-prompt-v4" aria-label="Lời nhắc học tập" aria-describedby={reasonId}><header><Bell size={20}/><div><small>Nhắc nhẹ cho phiên học</small><h3>{messages[prompt.message_key] || "Bạn muốn tiếp tục phiên học thế nào?"}</h3></div><button type="button" className="icon-button" aria-label="Đóng lời nhắc" disabled={busy || ratingBusy} onClick={onDismiss}><X size={17}/></button></header>
+  return <aside className={floating ? "support-prompt-v4 support-prompt-floating" : "support-prompt-v4"} aria-label="Lời nhắc học tập" aria-describedby={reasonId} onKeyDown={event => { if (floating && event.key === "Escape" && !busy && !ratingBusy) { event.stopPropagation(); onDismiss(); } }}><header><Bell size={20}/><div><small>Nhắc nhẹ cho phiên học</small><h3>{messages[prompt.message_key] || "Bạn muốn tiếp tục phiên học thế nào?"}</h3></div><button type="button" className="icon-button" aria-label="Đóng lời nhắc" disabled={busy || ratingBusy} onClick={onDismiss}><X size={17}/></button></header>
     <p id={reasonId} className="prompt-reason">{reason ? `Lý do nhắc: ${reason}` : "Lời nhắc giúp bạn kiểm tra lại mục tiêu học hiện tại."}</p>
     {!saved && !expired && <div className="prompt-choice-grid">{(prompt.choices || []).filter(name => choices[name]).map(name => { const [label, Icon] = choices[name]; return <button type="button" key={name} disabled={!shown || busy || snapshot.status !== "running" || Boolean(pending.current)} onClick={() => answer(name)}><Icon size={19}/>{label}</button>; })}</div>}
     {saved && <p role="status">Đã ghi nhận: {choices[saved]?.[0]}. Bạn có thể tiếp tục học.</p>}{expired && !saved && <p role="status">Lời nhắc đã hết hạn. Bạn vẫn có thể đánh giá lời nhắc này.</p>}
@@ -57,7 +57,29 @@ function PromptCard({ prompt, api, snapshot, onSnapshot, stopCamera, onDismiss }
   </aside>;
 }
 export default function SupportPrompts({ prompt, api, snapshot, onSnapshot, stopCamera }) {
-  const [items, setItems] = useState([]);
-  useEffect(() => { if (prompt) setItems(old => old.some(p => p.id === prompt.id) ? old : [...old, prompt]); }, [prompt?.id]);
-  return <div className="support-prompts-v4">{items.map(item => <PromptCard key={item.id} prompt={item} api={api} snapshot={snapshot} onSnapshot={onSnapshot} stopCamera={stopCamera} onDismiss={() => setItems(old => old.filter(p => p.id !== item.id))}/>)}</div>;
+  const [prompts, setPrompts] = useState({ items: [], floatingId: null });
+
+  useEffect(() => {
+    if (!prompt) return;
+    setPrompts(current => current.items.some(item => item.id === prompt.id)
+      ? current
+      : { items: [...current.items, prompt], floatingId: prompt.id });
+  }, [prompt?.id]);
+
+  function dismiss(id) {
+    setPrompts(current => ({
+      items: current.items.filter(item => item.id !== id),
+      floatingId: current.floatingId === id ? null : current.floatingId,
+    }));
+  }
+
+  return <div className="support-prompts-v4">
+    {prompts.items.map(item => (
+      <PromptCard key={item.id} prompt={item} api={api} snapshot={snapshot}
+        onSnapshot={onSnapshot} stopCamera={stopCamera}
+        floating={item.id === prompts.floatingId && snapshot.support.enabled
+          && !snapshot.calibration_active && !["completed", "cancelled"].includes(snapshot.status)}
+        onDismiss={() => dismiss(item.id)} />
+    ))}
+  </div>;
 }

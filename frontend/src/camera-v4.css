@@ -110,3 +110,32 @@
   .camera-consent-list li { font-size:.8rem; }
 }
 @media(prefers-reduced-motion:reduce) { .camera-v4 *, .camera-wizard * { animation:none!important; transition:none!important; } }
+
+/* Keep new reminders visible at any reading position in the PDF. */
+.support-prompt-v4.support-prompt-floating {
+  position: fixed;
+  z-index: 100;
+  inset-block-start: 50%;
+  inset-inline-start: 50%;
+  transform: translate(-50%, -50%);
+  box-sizing: border-box;
+  width: min(440px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+  margin: 0;
+  padding: clamp(14px, 3vw, 22px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  box-shadow: 0 12px 40px #34211340;
+}
+
+.support-prompt-v4.away-reminder-floating { z-index: 101; }
+.support-prompt-floating > header h3 { font-size: 1rem !important; }
+.support-prompt-floating > header button {
+  flex: 0 0 auto;
+  min-width: 44px;
+  min-height: 44px;
+}
+.support-prompt-floating .prompt-choice-grid button,
+.support-prompt-floating .prompt-rating button { min-height: 44px; }
+.support-prompt-floating > p,
+.support-prompt-floating .prompt-rating > span { font-size: .85rem; }

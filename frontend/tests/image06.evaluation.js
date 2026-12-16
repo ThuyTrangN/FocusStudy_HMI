@@ -5,6 +5,18 @@ const folder='../data/ui-v6-image06/screenshots';fs.mkdirSync(folder,{recursive:
 async function createUi(page,order='A_FIRST',code='P012'){
  await nav(page,'Buổi đánh giá');await page.getByRole('button',{name:'Tạo buổi đánh giá',exact:true}).click();const modal=page.getByRole('dialog',{name:'Tạo buổi đánh giá',exact:true});await modal.getByLabel('Mã người tham gia',{exact:true}).fill(code);await modal.getByRole('radio',{name:order==='A_FIRST'?'A rồi B':'B rồi A',exact:true}).check();await expect(modal.getByRole("checkbox")).not.toBeChecked();if(code.startsWith("P")){await shot(page,`10-create-${order}`);await page.setViewportSize({width:390,height:844});await shot(page,`11-create-mobile-${order}`);await page.setViewportSize({width:1440,height:1000});}await modal.getByRole("checkbox").check();await modal.getByRole('button',{name:'Tạo buổi',exact:true}).click();await expect(modal).toHaveCount(0);await expect(page.getByRole('heading',{name:'Chi tiết buổi đánh giá: '+code,exact:true})).toBeVisible();return (await api(page,'GET','/evaluations'))[0];
 }
+test('clicking the selected evaluation keeps its details open', async ({page}) => {
+ await login(page);
+ await createUi(page, 'A_FIRST', 'DEMO-RESELECT');
+ const row = page.locator('.evaluation-list-panel').getByRole('button', {name: /^DEMO-RESELECT/});
+ const heading = page.getByRole('heading', {name: 'Chi tiết buổi đánh giá: DEMO-RESELECT', exact: true});
+ await row.click();
+ await row.click();
+ await expect(heading).toBeVisible();
+ await expect(row).toHaveAttribute('aria-pressed', 'true');
+ await expect(page.getByRole('tab', {name: 'Đồng ý tham gia', exact: true})).toHaveAttribute('aria-selected', 'true');
+});
+
 async function info(page){await page.getByRole('tab',{name:'Thông tin',exact:true}).click();await expect(page.locator('.evaluation-stepper')).toBeVisible();}
 const turn=(page,c)=>page.locator('.evaluation-turn').filter({has:page.getByRole('heading',{name:new RegExp('^Phiên '+c+' ')})});
 async function fillCore(page,helpfulness=null){await expect(page.locator(".survey-core .survey-scale")).toHaveCount(4);for(const field of await page.locator('.survey-core .survey-scale').all())await field.locator('input[value="3"]').check();if(helpfulness===null)await page.getByLabel('Chưa đủ trải nghiệm để đánh giá hữu ích',{exact:true}).check();else await page.locator('input[name="helpfulness"][value="'+helpfulness+'"]').check();}
