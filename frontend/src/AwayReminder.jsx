@@ -94,7 +94,7 @@ export default function AwayReminder({ sessionId, active, sound = true, api }) {
     {permission === "unsupported" && <p className="camera-private-note">Trình duyệt này không hỗ trợ thông báo ngoài trang. Lời nhắc sẽ hiện khi bạn quay lại.</p>}
     {permissionError && <p role="alert">Chưa xin được quyền thông báo. Bạn vẫn có thể nhận lời nhắc khi quay lại trang.</p>}
     {saveError && <p role="alert">Chưa lưu được lời nhắc vào báo cáo. <button type="button" onClick={saveReminder}>Thử lưu lời nhắc</button></p>}
-    {active && notice && <aside className="support-prompt-v4" aria-label="Nhắc quay lại phiên học">
+    {active && notice && <aside className="support-prompt-v4 support-prompt-floating away-reminder-floating" aria-label="Nhắc quay lại phiên học" onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setNotice(false); } }}>
       <header><Bell size={20}/><div><small>Nhắc nhẹ cho phiên học</small><h3>Bạn có muốn quay lại mục tiêu học?</h3></div><button type="button" className="icon-button" aria-label="Đóng nhắc quay lại" onClick={() => setNotice(false)}><X size={17}/></button></header>
       <p>Bạn đã rời trang học ít nhất 30 giây khi không dùng camera. Nếu đang học ở nơi khác, bạn có thể tiếp tục công việc của mình.</p>
       <button type="button" onClick={() => setNotice(false)}>Tiếp tục học</button>
